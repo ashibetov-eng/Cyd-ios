@@ -71,7 +71,7 @@ void drawLock() {
   gradient();
   tft.setTextColor(TFT_WHITE); tft.setTextDatum(MC_DATUM);
   tft.drawString(hhmm(), 120, 80, 6);
-  tft.drawString(tr("Swipe up to unlock", "Свайп вверх для входа"), 120, 285, 2);
+  tft.drawString(tr("Swipe up to unlock", "Свайп вверх"), 120, 285, 2);
   tft.fillRoundRect(70, 305, 100, 5, 2, TFT_WHITE);
 }
 
@@ -113,7 +113,7 @@ void drawWatchValue() {
 void drawWatch() {
   chrome("Stopwatch"); drawWatchValue();
   button(20, 190, 95, 60, "Reset", 0x39E7);
-  button(125, 190, 95, 60, swRun ? "Stop" : "Start", swRun ? TFT_RED : 0x0500);
+  button(125, 190, 95, 60, swRun ? "Stop" : "Start", swRun ? 0xF800 : 0x0500);
 }
 
 void drawSettings() {
@@ -371,7 +371,7 @@ void calibrate() {
   const int pts[3][2] = {{20, 20}, {220, 20}, {20, 300}}; TS_Point p[3];
   for (int i = 0; i < 3; i++) {
     tft.fillScreen(TFT_BLACK); text("Tap the dot", 120, 160, 4, TFT_WHITE, TFT_BLACK);
-    tft.fillCircle(pts[i][0], pts[i][1], 6, TFT_RED); p[i] = waitTap(); delay(300);
+    tft.fillCircle(pts[i][0], pts[i][1], 6, 0xF800); p[i] = waitTap(); delay(300);
   }
   cal.sw = abs(p[1].x - p[0].x) < abs(p[1].y - p[0].y);
   cal.u0 = cal.sw ? p[0].y : p[0].x; cal.u1 = cal.sw ? p[1].y : p[1].x;
@@ -438,7 +438,6 @@ void kbKey(String k) {
   if (inputBuf.length() < 40) { inputBuf += k; drawKeyboard(); }
 }
 
-// === ОБРАБОТЧИКИ ЖЕСТОВ (разбиты, чтобы не терялись скобки) ===
 void gLock(int x0, int y0, int x, int y) {
   if (y0 - y > 60) { scr = HOME; draw(); }
 }
@@ -452,7 +451,7 @@ void gHome(int x0, int y0, int x, int y) {
     draw(); return;
   }
   if (y > 220 && y < 290 && x < 82) {
-    inputBuf = ""; kbTarget = "helper"; numMode = false; scr = WIFI_KB; draw();
+    inputBuf = ""; kbTarget = "helper"; numMode = false; scr = HELPER_KB; draw();
   }
 }
 
@@ -514,3 +513,7 @@ void gKeyboard(int x0, int y0, int x, int y) {
     if (y >= 170 && y < 198) {
       if (x < 66) { kbKey("123"); return; }
       if (x < 130) { kbKey("RU"); return; }
+      if (x < 182) { kbKey("."); return; }
+      kbKey("-"); return;
+    }
+ 
