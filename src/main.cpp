@@ -579,4 +579,4 @@ void gesture(int x0, int y0, int x, int y) {
         swRun = !swRun;
       } else {
         swRun = false;
- 
+      } 
