@@ -145,24 +145,6 @@ void drawWifiList() {
 const char* kbLower = "qwertyuiopasdfghjklzxcvbnm";
 const char* kbUpper = "QWERTYUIOPASDFGHJKLZXCVBNM";
 
-struct KRect { int x, y, w, h; String label; uint16_t col; };
-std::vector<KRect> numKeys;
-
-void buildNumKeys() {
-  numKeys.clear();
-  const char* k[4][3] = {{"1","2","3"},{"4","5","6"},{"7","8","9"},{".","0","DEL"}};
-  for (int r = 0; r < 4; r++) for (int c = 0; c < 3; c++) {
-    KRect kr; kr.x = 10 + c * 76; kr.y = 78 + r * 34; kr.w = 70; kr.h = 30;
-    kr.label = k[r][c]; kr.col = (kr.label == "DEL") ? 0x2104 : 0x39E7;
-    numKeys.push_back(kr);
-  }
-  numKeys.push_back({10, 214, 70, 30, "ABC", 0x8410});
-  numKeys.push_back({84, 214, 70, 30, "SPACE", 0x8410});
-  numKeys.push_back({158, 214, 72, 30, "OK", 0x0500});
-  numKeys.push_back({10, 250, 108, 30, showPass ? "HIDE" : "SHOW", 0x8410});
-  numKeys.push_back({122, 250, 108, 30, "Cancel", 0x39E7});
-}
-
 void drawKeyboard() {
   tft.fillScreen(TFT_BLACK);
   String title = kbTarget == "ssid" ? tr("Wi-Fi SSID", "Имя Wi-Fi")
@@ -196,8 +178,15 @@ void drawKeyboard() {
     button(6, 240, 108, 28, showPass ? "HIDE" : "SHOW", 0x8410);
     button(122, 240, 108, 28, tr("Cancel", "Отмена"), 0x39E7);
   } else {
-    buildNumKeys();
-    for (auto &k : numKeys) button(k.x, k.y, k.w, k.h, k.label, k.col);
+    const char* k[4][3] = {{"1","2","3"},{"4","5","6"},{"7","8","9"},{".","0","DEL"}};
+    for (int r = 0; r < 4; r++) for (int c = 0; c < 3; c++) {
+      button(10 + c * 76, 78 + r * 34, 70, 30, k[r][c], String(k[r][c]) == "DEL" ? 0x2104 : 0x39E7);
+    }
+    button(10, 214, 70, 30, "ABC", 0x8410);
+    button(84, 214, 70, 30, "SPACE", 0x8410);
+    button(158, 214, 72, 30, "OK", 0x0500);
+    button(10, 250, 108, 30, showPass ? "HIDE" : "SHOW", 0x8410);
+    button(122, 250, 108, 30, "Cancel", 0x39E7);
   }
 }
 
@@ -438,82 +427,86 @@ void kbKey(String k) {
   if (inputBuf.length() < 40) { inputBuf += k; drawKeyboard(); }
 }
 
-void gLock(int x0, int y0, int x, int y) {
-  if (y0 - y > 60) { scr = HOME; draw(); }
-}
-
-void gHome(int x0, int y0, int x, int y) {
-  if (y > 35 && y < 125) { scr = x < 82 ? CALC : x < 158 ? WATCH : SETTINGS; draw(); return; }
-  if (y > 140 && y < 220) {
-    if (x < 82) scr = APPSTORE;
-    else if (x < 158) { scanWifi(); scr = WIFI_LIST; }
-    else { mcInit(); scr = MINECRAFT; }
-    draw(); return;
+void gesture(int x0, int y0, int x, int y) {
+  if (scr == LOCK) {
+    if (y0 - y > 60) { scr = HOME; draw(); }
+    return;
   }
-  if (y > 220 && y < 290 && x < 82) {
-    inputBuf = ""; kbTarget = "helper"; numMode = false; scr = HELPER_KB; draw();
-  }
-}
-
-void gCalc(int x0, int y0, int x, int y) {
-  if (y >= 96 && y < 306) {
-    int r = (y - 96) / 42, c = constrain((x - 4) / 59, 0, 3);
-    if (r == 4 && c == 1) c = 0;
-    calcKey(KEYS[r][c]);
-  }
-}
-
-void gWatch(int x0, int y0, int x, int y) {
-  if (y >= 190 && y <= 250) {
-    if (x > 120) { if (swRun) swAcc += millis() - swStart; else swStart = millis(); swRun = !swRun; }
-    else { swRun = false; swAcc = 0; }
-    draw();
-  }
-}
-
-void gSettings(int x0, int y0, int x, int y) {
-  if (y >= 92 && y <= 132) { bright = constrain(bright + (x > 120 ? 25 : -25), 30, 255); ledcWrite(0, bright); draw(); return; }
-  if (y >= 166 && y <= 202) { baseMin = (baseMin + (x > 120 ? 1 : 60)) % 1440; draw(); return; }
-  if (y >= 208 && y <= 244) {
-    if (x < 120) { langRU = !langRU; draw(); return; }
-    else { scanWifi(); scr = WIFI_LIST; draw(); return; }
-  }
-  if (y >= 250 && y <= 286) {
-    if (x < 120) { inputBuf = bridgeIP; kbTarget = "bridge"; numMode = true; scr = WIFI_KB; draw(); return; }
-    else { scr = APPSTORE; draw(); return; }
-  }
-}
-
-void gWifiList(int x0, int y0, int x, int y) {
-  if (y >= 60 && y < 240) {
-    int idx = wifiScroll + (y - 60) / 30;
-    if (idx < (int)wifiNets.size()) {
-      wifiSSID = wifiNets[idx]; inputBuf = ""; kbTarget = "wifi"; numMode = false; showPass = false;
-      scr = WIFI_KB; draw();
+  if (scr == HOME) {
+    if (y > 35 && y < 125) { scr = x < 82 ? CALC : x < 158 ? WATCH : SETTINGS; draw(); return; }
+    if (y > 140 && y < 220) {
+      if (x < 82) scr = APPSTORE;
+      else if (x < 158) { scanWifi(); scr = WIFI_LIST; }
+      else { mcInit(); scr = MINECRAFT; }
+      draw(); return;
+    }
+    if (y > 220 && y < 290 && x < 82) {
+      inputBuf = ""; kbTarget = "helper"; numMode = false; scr = HELPER_KB; draw();
     }
     return;
   }
-  if (y >= 245 && y < 273) {
-    inputBuf = ""; kbTarget = "ssid"; numMode = false; showPass = false; scr = WIFI_KB; draw(); return;
+  if (scr == CALC && y >= 96 && y < 306) {
+    int r = (y - 96) / 42, c = constrain((x - 4) / 59, 0, 3);
+    if (r == 4 && c == 1) c = 0;
+    calcKey(KEYS[r][c]);
+    return;
   }
-  if (y >= 280) {
-    if (x < 120) { scanWifi(); draw(); return; }
-    else { scr = HOME; draw(); return; }
+  if (scr == WATCH && y >= 190 && y <= 250) {
+    if (x > 120) { if (swRun) swAcc += millis() - swStart; else swStart = millis(); swRun = !swRun; }
+    else { swRun = false; swAcc = 0; }
+    draw();
+    return;
   }
-}
-
-void gKeyboard(int x0, int y0, int x, int y) {
-  if (!numMode) {
-    String letters = shiftOn ? kbUpper : kbLower;
-    for (int i = 0; i < 26; i++) {
-      int row = i / 10, col = i % 10;
-      int bx = 6 + col * 23, by = 72 + row * 30;
-      if (x >= bx && x < bx + 21 && y >= by && y < by + 26) { kbKey(String(letters[i])); return; }
+  if (scr == SETTINGS) {
+    if (y >= 92 && y <= 132) { bright = constrain(bright + (x > 120 ? 25 : -25), 30, 255); ledcWrite(0, bright); draw(); return; }
+    if (y >= 166 && y <= 202) { baseMin = (baseMin + (x > 120 ? 1 : 60)) % 1440; draw(); return; }
+    if (y >= 208 && y <= 244) {
+      if (x < 120) { langRU = !langRU; draw(); return; }
+      else { scanWifi(); scr = WIFI_LIST; draw(); return; }
     }
-    if (y >= 170 && y < 198) {
-      if (x < 66) { kbKey("123"); return; }
-      if (x < 130) { kbKey("RU"); return; }
-      if (x < 182) { kbKey("."); return; }
-      kbKey("-"); return;
+    if (y >= 250 && y <= 286) {
+      if (x < 120) { inputBuf = bridgeIP; kbTarget = "bridge"; numMode = true; scr = WIFI_KB; draw(); return; }
+      else { scr = APPSTORE; draw(); return; }
     }
- 
+    return;
+  }
+  if (scr == WIFI_LIST) {
+    if (y >= 60 && y < 240) {
+      int idx = wifiScroll + (y - 60) / 30;
+      if (idx < (int)wifiNets.size()) {
+        wifiSSID = wifiNets[idx]; inputBuf = ""; kbTarget = "wifi"; numMode = false; showPass = false;
+        scr = WIFI_KB; draw();
+      }
+      return;
+    }
+    if (y >= 245 && y < 273) {
+      inputBuf = ""; kbTarget = "ssid"; numMode = false; showPass = false; scr = WIFI_KB; draw(); return;
+    }
+    if (y >= 280) {
+      if (x < 120) { scanWifi(); draw(); return; }
+      else { scr = HOME; draw(); return; }
+    }
+    return;
+  }
+  if (scr == WIFI_KB || scr == HELPER_KB) {
+    if (!numMode) {
+      String letters = shiftOn ? kbUpper : kbLower;
+      for (int i = 0; i < 26; i++) {
+        int row = i / 10, col = i % 10;
+        int bx = 6 + col * 23, by = 72 + row * 30;
+        if (x >= bx && x < bx + 21 && y >= by && y < by + 26) { kbKey(String(letters[i])); return; }
+      }
+      if (y >= 170 && y < 198) {
+        if (x < 66) { kbKey("123"); return; }
+        if (x < 130) { kbKey("RU"); return; }
+        if (x < 182) { kbKey("."); return; }
+        kbKey("-"); return;
+      }
+      if (y >= 204 && y < 232) {
+        if (x < 66) { kbKey("SHIFT"); return; }
+        if (x < 130) { kbKey("SPACE"); return; }
+        if (x < 174) { kbKey("DEL"); return; }
+        kbKey("OK"); return;
+      }
+      if (y >= 240 && y < 268) {
+        if (x < 118) { kbKey(showPass
