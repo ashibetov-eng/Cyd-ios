@@ -3,28 +3,51 @@
 #include <TFT_eSPI.h>
 #include <XPT2046_Touchscreen.h>
 #include <Preferences.h>
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <math.h>
+#include <vector>
 
 TFT_eSPI tft;
 SPIClass tspi(VSPI);
 XPT2046_Touchscreen ts(33, 36);
 Preferences prefs;
 
-enum Screen { LOCK, HOME, CALC, WATCH, SETTINGS };
-Screen scr = LOCK;
+enum Screen {
+  SPLASH, LOCK, HOME, CALC, WATCH, SETTINGS,
+  WIFI_LIST, WIFI_KEYBOARD, APPSTORE, CUBE
+};
+Screen scr = SPLASH;
 
 struct Cal { int sw, u0, u1, v0, v2; } cal;
 int bright = 200, baseMin = 9 * 60 + 41, lastMin = -1;
 bool swRun = false; uint32_t swStart = 0, swAcc = 0, swDraw = 0;
 String cur = "0"; double acc = 0; char op = 0; bool fresh = true;
 
+// --- Новые поля ---
+String pin = "1234";
+bool langRU = false;
+String wifiSSID = "", wifiPass = "", bridgeIP = "192.168.1.100";
+String inputBuf = "";
+bool shiftOn = false;
+bool kbNumeric = false;
+String kbTarget = ""; // "wifi" или "bridge"
+std::vector<String> wifiNetworks;
+int wifiSel = -1;
+int wifiScroll = 0;
+float cubeAngle = 0.0f;
+uint32_t cubeTimer = 0;
+
+// --- Утилиты ---
 int nowMin() { return (baseMin + millis() / 60000) % 1440; }
 String hhmm() { char b[6]; snprintf(b, 6, "%d:%02d", nowMin() / 60, nowMin() % 60); return b; }
+const char* tr(const char* en, const char* ru) { return langRU ? ru : en; }
 
 void text(const String &s, int x, int y, int font, uint16_t fg, uint16_t bg) {
   tft.setTextDatum(MC_DATUM); tft.setTextColor(fg, bg); tft.drawString(s, x, y, font);
 }
 void button(int x, int y, int w, int h, const String &s, uint16_t c) {
-  tft.fillRoundRect(x, y, w, h, 10, c); text(s, x + w / 2, y + h / 2, 4, TFT_WHITE, c);
+  tft.fillRoundRect(x, y, w, h, 12, c); text(s, x + w / 2, y + h / 2, 4, TFT_WHITE, c);
 }
 void gradient() {
   for (int y = 0; y < 320; y++)
@@ -38,52 +61,209 @@ void chrome(const char *title) {
   tft.fillRoundRect(70, 310, 100, 5, 2, TFT_WHITE);
 }
 
+// --- Splash ---
+void drawSplash() {
+  tft.fillScreen(TFT_BLACK);
+  text("ESP32 OS", 120, 130, 6, TFT_WHITE, TFT_BLACK);
+  text("v1.0", 120, 170, 2, TFT_WHITE, TFT_BLACK);
+  for (int i = 0; i < 100; i += 5) {
+    tft.fillRoundRect(60, 250, 120 * i / 100, 6, 3, TFT_WHITE);
+    delay(20);
+  }
+  delay(300);
+}
+
+// --- Lock ---
+void drawLock() {
+  gradient();
+  tft.setTextColor(TFT_WHITE); tft.setTextDatum(MC_DATUM);
+  tft.drawString(hhmm(), 120, 70, 6);
+  text(tr("Swipe up to unlock", "Свайп вверх для входа"), 120, 250, 2, TFT_WHITE, TFT_BLACK);
+  tft.fillRoundRect(70, 305, 100, 5, 2, TFT_WHITE);
+  button(40, 190, 160, 34, inputBuf.isEmpty() ? "____" : inputBuf, 0x39E7);
+}
+
+// --- 3D Cube ---
+void drawCube() {
+  tft.fillScreen(TFT_BLACK);
+  text(tr("3D Cube", "3D Куб"), 120, 20, 4, TFT_WHITE, TFT_BLACK);
+  float v[8][3] = {{-1,-1,-1},{1,-1,-1},{1,1,-1},{-1,1,-1},{-1,-1,1},{1,-1,1},{1,1,1},{-1,1,1}};
+  int edges[12][2] = {{0,1},{1,2},{2,3},{3,0},{4,5},{5,6},{6,7},{7,4},{0,4},{1,5},{2,6},{3,7}};
+  for (int e = 0; e < 12; e++) {
+    auto rot = [&](int i) {
+      float x = v[i][0], y = v[i][1], z = v[i][2];
+      float cy = cos(cubeAngle), sy = sin(cubeAngle);
+      float cx = cos(cubeAngle * 0.7f), sx = sin(cubeAngle * 0.7f);
+      float x1 = x * cy - z * sy, z1 = x * sy + z * cy;
+      float y1 = y * cx - z1 * sx; z1 = y * sx + z1 * cx;
+      int sx2 = 120 + x1 * 60 / (3.0f - z1);
+      int sy2 = 160 + y1 * 60 / (3.0f - z1);
+      return std::pair<int,int>(sx2, sy2);
+    };
+    auto a = rot(edges[e][0]), b = rot(edges[e][1]);
+    tft.drawLine(a.first, a.second, b.first, b.second, TFT_WHITE);
+  }
+  button(80, 280, 80, 28, tr("Back", "Назад"), 0x39E7);
+}
+
+// --- App Store ---
+void drawAppStore() {
+  chrome(tr("App Store", "App Store"));
+  button(20, 80, 90, 70, "Google", 0x8410);
+  button(130, 80, 90, 70, "Minecraft", 0x8410);
+  button(20, 170, 90, 70, "3D Cube", 0x8410);
+  button(130, 170, 90, 70, tr("Back", "Назад"), 0x39E7);
+}
+
+// --- Wi-Fi list ---
+void scanWifi() {
+  wifiNetworks.clear();
+  int n = WiFi.scanNetworks();
+  for (int i = 0; i < n && i < 20; i++) wifiNetworks.push_back(WiFi.SSID(i));
+  wifiScroll = 0;
+}
+
+void drawWifiList() {
+  chrome(tr("Wi-Fi Networks", "Wi-Fi Сети"));
+  tft.setTextDatum(TL_DATUM); tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  int y = 70;
+  for (int i = wifiScroll; i < (int)wifiNetworks.size() && i < wifiScroll + 8; i++) {
+    tft.fillRoundRect(10, y, 220, 28, 6, 0x2104);
+    text(wifiNetworks[i], 120, y + 14, 2, TFT_WHITE, 0x2104);
+    y += 32;
+  }
+  button(10, 280, 100, 28, tr("Scan", "Скан"), 0x0500);
+  button(130, 280, 100, 28, tr("Back", "Назад"), 0x39E7);
+}
+
+// --- Keyboard ---
+const char* kbLower = "qwertyuiopasdfghjklzxcvbnm";
+const char* kbUpper = "QWERTYUIOPASDFGHJKLZXCVBNM";
+const char* kbNum = "1234567890";
+const char* kbSym = "!@#$%^&*()_+-=[]{};:',.<>/?\\|~`";
+
+void drawKeyboard() {
+  tft.fillScreen(TFT_BLACK);
+  text(kbTarget == "wifi" ? tr("Wi-Fi Password", "Пароль Wi-Fi") : tr("Bridge IP", "IP моста"), 120, 20, 4, TFT_WHITE, TFT_BLACK);
+  tft.fillRoundRect(10, 40, 220, 30, 6, 0x2104);
+  tft.setTextDatum(ML_DATUM); tft.setTextColor(TFT_WHITE, 0x2104);
+  tft.drawString(inputBuf.length() > 0 ? inputBuf : "_", 16, 55, 2);
+
+  // Клавиши: 4 строки по 10 + спец
+  int y0 = 80;
+  String letters = shiftOn ? kbUpper : kbLower;
+  for (int i = 0; i < 26; i++) {
+    int row = i / 10, col = i % 10;
+    int x = 6 + col * 23, y = y0 + row * 30;
+    button(x, y, 21, 26, String(letters[i]), 0x39E7);
+  }
+  // Цифры и спец
+  button(6, 170, 21, 26, "123", 0x8410);
+  button(30, 170, 21, 26, "@", 0x8410);
+  button(54, 170, 21, 26, ".", 0x8410);
+  button(78, 170, 21, 26, "_", 0x8410);
+  button(102, 170, 21, 26, "-", 0x8410);
+  button(126, 170, 21, 26, "+", 0x8410);
+  button(150, 170, 21, 26, "=", 0x8410);
+  button(174, 170, 21, 26, "?", 0x8410);
+  button(198, 170, 21, 26, "!", 0x8410);
+  // Bottom row
+  button(6, 204, 60, 28, shiftOn ? "ABC" : "SHIFT", 0x8410);
+  button(70, 204, 60, 28, "SPACE", 0x8410);
+  button(134, 204, 40, 28, "DEL", 0x2104);
+  button(178, 204, 56, 28, tr("OK", "OK"), 0x0500);
+  button(6, 240, 228, 28, tr("Cancel", "Отмена"), 0x39E7);
+}
+
+void kbKey(String k) {
+  if (k == "SHIFT") { shiftOn = !shiftOn; drawKeyboard(); return; }
+  if (k == "ABC") { shiftOn = !shiftOn; drawKeyboard(); return; }
+  if (k == "SPACE") { inputBuf += " "; drawKeyboard(); return; }
+  if (k == "DEL") { if (inputBuf.length() > 0) inputBuf.remove(inputBuf.length() - 1); drawKeyboard(); return; }
+  if (k == "OK") {
+    if (kbTarget == "wifi") {
+      wifiPass = inputBuf;
+      WiFi.begin(wifiSSID.c_str(), wifiPass.c_str());
+      unsigned long t = millis();
+      while (WiFi.status() != WL_CONNECTED && millis() - t < 8000) delay(100);
+    } else if (kbTarget == "bridge") {
+      bridgeIP = inputBuf;
+    }
+    inputBuf = "";
+    scr = WIFI_LIST;
+    draw();
+    return;
+  }
+  if (k == "Cancel") { inputBuf = ""; scr = WIFI_LIST; draw(); return; }
+  if (inputBuf.length() < 40) { inputBuf += k; drawKeyboard(); }
+}
+
+// --- Settings ---
+void drawSettings() {
+  chrome(tr("Settings", "Настройки"));
+  text(tr("Brightness ", "Яркость ") + String(bright * 100 / 255) + "%", 120, 80, 2, TFT_WHITE, TFT_BLACK);
+  button(20, 95, 95, 40, "-", 0x39E7); button(125, 95, 95, 40, "+", 0x39E7);
+  text(tr("Time ", "Время ") + hhmm(), 120, 160, 4, TFT_WHITE, TFT_BLACK);
+  button(20, 185, 95, 40, tr("Hour", "Час"), 0x39E7); button(125, 185, 95, 40, tr("Min", "Мин"), 0x39E7);
+  button(20, 235, 95, 40, langRU ? "RU" : "EN", 0x39E7);
+  button(125, 235, 95, 40, tr("Wi-Fi", "Wi-Fi"), 0x39E7);
+  button(20, 280, 95, 40, tr("Bridge IP", "IP моста"), 0x39E7);
+  button(125, 280, 95, 40, tr("Apps", "Store"), 0x39E7);
+}
+
+// --- Home ---
+void drawHome() {
+  gradient();
+  tft.setTextColor(TFT_WHITE); tft.setTextDatum(MC_DATUM);
+  tft.drawString(hhmm(), 30, 10, 2);
+  const char *names[] = {"Calculator", "Stopwatch", "Settings"};
+  const char *glyph[] = {"+-", "00", "@"};
+  uint16_t col[] = {0xFCA0, 0x2104, 0x8410};
+  for (int i = 0; i < 3; i++) {
+    int x = 14 + i * 76;
+    button(x, 40, 60, 60, glyph[i], col[i]);
+    tft.setTextColor(TFT_WHITE); tft.drawString(names[i], x + 30, 112, 2);
+  }
+  button(14, 150, 60, 60, "Store", 0x8410);
+  button(90, 150, 60, 60, "Wi-Fi", 0x8410);
+  button(166, 150, 60, 60, "Cube", 0x8410);
+  tft.fillRoundRect(70, 310, 100, 5, 2, TFT_WHITE);
+}
+
+// --- Calculator / Stopwatch (без изменений) ---
 void drawCalcValue() {
   tft.fillRect(0, 58, 240, 34, TFT_BLACK);
   tft.setTextDatum(MR_DATUM); tft.setTextColor(TFT_WHITE, TFT_BLACK); tft.drawString(cur, 232, 75, 4);
 }
 const char *KEYS[5][4] = {{"C","+-","%","/"},{"7","8","9","x"},{"4","5","6","-"},{"1","2","3","+"},{"0","",".","="}};
-
+void drawCalc() {
+  chrome("Calculator"); drawCalcValue();
+  for (int r = 0; r < 5; r++) for (int c = 0; c < 4; c++) if (KEYS[r][c][0])
+    button(4 + c * 59, 96 + r * 42, (r == 4 && c == 0) ? 114 : 55, 38, KEYS[r][c], c == 3 ? 0xFCA0 : 0x39E7);
+}
 void drawWatchValue() {
   uint32_t t = swAcc + (swRun ? millis() - swStart : 0);
   char b[12]; snprintf(b, 12, "%02u:%02u.%u", (unsigned)(t / 60000), (unsigned)(t / 1000 % 60), (unsigned)(t / 100 % 10));
   tft.setTextPadding(220); text(b, 120, 110, 6, TFT_WHITE, TFT_BLACK); tft.setTextPadding(0);
 }
+void drawWatch() {
+  chrome("Stopwatch"); drawWatchValue();
+  button(20, 190, 95, 60, "Reset", 0x39E7);
+  button(125, 190, 95, 60, swRun ? "Stop" : "Start", swRun ? TFT_RED : 0x0500);
+}
 
 void draw() {
   lastMin = nowMin();
-  if (scr == LOCK) {
-    gradient(); tft.setTextColor(TFT_WHITE); tft.setTextDatum(MC_DATUM);
-    tft.drawString(hhmm(), 120, 80, 6);
-    tft.drawString("Swipe up to unlock", 120, 285, 2);
-    tft.fillRoundRect(70, 305, 100, 5, 2, TFT_WHITE);
-  } else if (scr == HOME) {
-    gradient(); tft.setTextColor(TFT_WHITE); tft.setTextDatum(MC_DATUM);
-    tft.drawString(hhmm(), 30, 10, 2);
-    const char *names[] = {"Calculator", "Stopwatch", "Settings"};
-    const char *glyph[] = {"+-", "00", "@"};
-    uint16_t col[] = {0xFCA0, 0x2104, 0x8410};
-    for (int i = 0; i < 3; i++) {
-      int x = 14 + i * 76;
-      button(x, 40, 60, 60, glyph[i], col[i]);
-      tft.setTextColor(TFT_WHITE); tft.drawString(names[i], x + 30, 112, 2);
-    }
-    tft.fillRoundRect(70, 310, 100, 5, 2, TFT_WHITE);
-  } else if (scr == CALC) {
-    chrome("Calculator"); drawCalcValue();
-    for (int r = 0; r < 5; r++) for (int c = 0; c < 4; c++) if (KEYS[r][c][0])
-      button(4 + c * 59, 96 + r * 42, (r == 4 && c == 0) ? 114 : 55, 38, KEYS[r][c], c == 3 ? 0xFCA0 : 0x39E7);
-  } else if (scr == WATCH) {
-    chrome("Stopwatch"); drawWatchValue();
-    button(20, 190, 95, 60, "Reset", 0x39E7);
-    button(125, 190, 95, 60, swRun ? "Stop" : "Start", swRun ? TFT_RED : 0x0500);
-  } else {
-    chrome("Settings");
-    text("Brightness " + String(bright * 100 / 255) + "%", 120, 80, 2, TFT_WHITE, TFT_BLACK);
-    button(20, 95, 95, 45, "-", 0x39E7); button(125, 95, 95, 45, "+", 0x39E7);
-    text("Time " + hhmm(), 120, 175, 4, TFT_WHITE, TFT_BLACK);
-    button(20, 200, 95, 45, "Hour", 0x39E7); button(125, 200, 95, 45, "Min", 0x39E7);
-  }
+  if (scr == SPLASH) { drawSplash(); scr = LOCK; draw(); return; }
+  if (scr == LOCK) { drawLock(); return; }
+  if (scr == HOME) { drawHome(); return; }
+  if (scr == CALC) { drawCalc(); return; }
+  if (scr == WATCH) { drawWatch(); return; }
+  if (scr == SETTINGS) { drawSettings(); return; }
+  if (scr == WIFI_LIST) { drawWifiList(); return; }
+  if (scr == WIFI_KEYBOARD) { drawKeyboard(); return; }
+  if (scr == APPSTORE) { drawAppStore(); return; }
+  if (scr == CUBE) { drawCube(); return; }
 }
 
 TS_Point waitTap() {
@@ -130,21 +310,103 @@ void calcKey(String k) {
 }
 
 void gesture(int x0, int y0, int x, int y) {
-  if (scr == LOCK) { if (y0 - y > 60) { scr = HOME; draw(); } return; }
-  if (y0 > 295) { scr = HOME; draw(); return; }
+  if (scr == LOCK) {
+    if (y0 - y > 60) {
+      if (inputBuf == pin) { inputBuf = ""; scr = HOME; draw(); }
+      else { inputBuf = ""; draw(); }
+    }
+    if (y > 180 && y < 230) {
+      int d = constrain((x - 40) / 30, 0, 5);
+      inputBuf += String(d);
+      if (inputBuf.length() > 4) inputBuf.remove(0, inputBuf.length() - 4);
+      draw();
+    }
+    return;
+  }
   if (scr == HOME) {
-    if (y > 35 && y < 125) { scr = x < 82 ? CALC : x < 158 ? WATCH : SETTINGS; draw(); }
-  } else if (scr == CALC && y >= 96 && y < 306) {
+    if (y > 35 && y < 125) { scr = x < 82 ? CALC : x < 158 ? WATCH : SETTINGS; draw(); return; }
+    if (y > 140 && y < 220) { scr = x < 82 ? APPSTORE : x < 158 ? WIFI_LIST : CUBE; if (scr == WIFI_LIST) { scanWifi(); } draw(); return; }
+  }
+  if (scr == CALC && y >= 96 && y < 306) {
     int r = (y - 96) / 42, c = constrain((x - 4) / 59, 0, 3);
     if (r == 4 && c == 1) c = 0;
-    calcKey(KEYS[r][c]);
-  } else if (scr == WATCH && y >= 190 && y <= 250) {
+    calcKey(KEYS[r][c]); return;
+  }
+  if (scr == WATCH && y >= 190 && y <= 250) {
     if (x > 120) { if (swRun) swAcc += millis() - swStart; else swStart = millis(); swRun = !swRun; }
     else { swRun = false; swAcc = 0; }
-    draw();
-  } else if (scr == SETTINGS) {
-    if (y >= 95 && y <= 140) { bright = constrain(bright + (x > 120 ? 25 : -25), 30, 255); ledcWrite(0, bright); draw(); }
-    if (y >= 200 && y <= 245) { baseMin = (baseMin + (x > 120 ? 1 : 60)) % 1440; draw(); }
+    draw(); return;
+  }
+  if (scr == SETTINGS) {
+    if (y >= 95 && y <= 140) { bright = constrain(bright + (x > 120 ? 25 : -25), 30, 255); ledcWrite(0, bright); draw(); return; }
+    if (y >= 185 && y <= 225) { baseMin = (baseMin + (x > 120 ? 1 : 60)) % 1440; draw(); return; }
+    if (y >= 235 && y <= 275) {
+      if (x < 120) { langRU = !langRU; draw(); return; }
+      else { scanWifi(); scr = WIFI_LIST; draw(); return; }
+    }
+    if (y >= 280) {
+      if (x < 120) { inputBuf = bridgeIP; kbTarget = "bridge"; scr = WIFI_KEYBOARD; draw(); return; }
+      else { scr = APPSTORE; draw(); return; }
+    }
+  }
+  if (scr == WIFI_LIST) {
+    if (y >= 70 && y < 70 + 32 * 8) {
+      int idx = wifiScroll + (y - 70) / 32;
+      if (idx < (int)wifiNetworks.size()) {
+        wifiSSID = wifiNetworks[idx];
+        inputBuf = "";
+        kbTarget = "wifi";
+        scr = WIFI_KEYBOARD;
+        draw();
+      }
+      return;
+    }
+    if (y >= 280) {
+      if (x < 120) { scanWifi(); draw(); return; }
+      else { scr = HOME; draw(); return; }
+    }
+  }
+  if (scr == WIFI_KEYBOARD) {
+    String letters = shiftOn ? kbUpper : kbLower;
+    int y0 = 80;
+    for (int i = 0; i < 26; i++) {
+      int row = i / 10, col = i % 10;
+      int x1 = 6 + col * 23, y1 = y0 + row * 30;
+      if (x >= x1 && x < x1 + 21 && y >= y1 && y < y1 + 26) {
+        kbKey(String(letters[i])); return;
+      }
+    }
+    if (y >= 170 && y < 196) {
+      const char* row = "123@._-+=?!";
+      int col = constrain((x - 6) / 24, 0, 9);
+      kbKey(String(row[col])); return;
+    }
+    if (y >= 204 && y < 232) {
+      if (x < 66) { kbKey("SHIFT"); return; }
+      if (x < 130) { kbKey("SPACE"); return; }
+      if (x < 174) { kbKey("DEL"); return; }
+      if (x < 230) { kbKey("OK"); return; }
+    }
+    if (y >= 240 && y < 268) { kbKey("Cancel"); return; }
+  }
+  if (scr == APPSTORE) {
+    if (y >= 80 && y <= 150) {
+      if (x < 120) {
+        if (WiFi.status() != WL_CONNECTED) { scanWifi(); scr = WIFI_LIST; draw(); }
+        else { HTTPClient http; http.begin("http://" + bridgeIP + ":8080/open?pkg=com.google.android.googlequicksearchbox"); http.GET(); http.end(); }
+      } else {
+        if (WiFi.status() != WL_CONNECTED) { scanWifi(); scr = WIFI_LIST; draw(); }
+        else { HTTPClient http; http.begin("http://" + bridgeIP + ":8080/open?pkg=com.mojang.minecraftpe"); http.GET(); http.end(); }
+      }
+      return;
+    }
+    if (y >= 170 && y <= 240) {
+      if (x < 120) { scr = CUBE; cubeAngle = 0; cubeTimer = millis(); draw(); return; }
+      else { scr = HOME; draw(); return; }
+    }
+  }
+  if (scr == CUBE) {
+    if (y >= 280) { scr = HOME; draw(); }
   }
 }
 
@@ -155,8 +417,11 @@ void setup() {
   ledcSetup(0, 5000, 8); ledcAttachPin(21, 0); ledcWrite(0, bright);
   tspi.begin(25, 39, 32, 33); ts.begin(tspi);
   prefs.begin("cyd");
-  delay(1000);  // hold BOOT now to recalibrate
+  if (prefs.isKey("pin")) pin = prefs.getString("pin");
+  if (prefs.isKey("lang")) langRU = prefs.getBool("lang");
+  delay(500);
   if (digitalRead(0) == LOW || prefs.getBytes("cal", &cal, sizeof(cal)) != sizeof(cal)) calibrate();
+  WiFi.mode(WIFI_STA);
   draw();
 }
 
@@ -170,6 +435,13 @@ void loop() {
     if (!down) { down = true; x0 = x1; y0 = y1; }
   } else if (down) { down = false; gesture(x0, y0, x1, y1); delay(50); }
   if (scr == WATCH && swRun && millis() - swDraw > 100) { swDraw = millis(); drawWatchValue(); }
+  if (scr == CUBE) {
+    if (millis() - cubeTimer > 50) {
+      cubeTimer = millis();
+      cubeAngle += 0.08f;
+      drawCube();
+    }
+  }
   if (!down && nowMin() != lastMin && scr != WATCH && scr != CALC) draw();
   delay(10);
 }
