@@ -8,6 +8,27 @@
 #include <math.h>
 #include <vector>
 
+// === ПРОТОТИПЫ ФУНКЦИЙ (чтобы не было ошибки 'not declared in this scope') ===
+void draw();
+void drawCalcValue();
+void drawWatchValue();
+void calcKey(String k);
+void gesture(int x0, int y0, int x, int y);
+void kbKey(String k);
+void drawKeyboard();
+void drawWifiList();
+void scanWifi();
+void drawSplash();
+void drawLock();
+void drawCube();
+void drawAppStore();
+void drawSettings();
+void drawHome();
+void drawCalc();
+void drawWatch();
+void calibrate();
+TS_Point waitTap();
+
 TFT_eSPI tft;
 SPIClass tspi(VSPI);
 XPT2046_Touchscreen ts(33, 36);
@@ -30,10 +51,8 @@ bool langRU = false;
 String wifiSSID = "", wifiPass = "", bridgeIP = "192.168.1.100";
 String inputBuf = "";
 bool shiftOn = false;
-bool kbNumeric = false;
-String kbTarget = ""; // "wifi" или "bridge"
+String kbTarget = "";
 std::vector<String> wifiNetworks;
-int wifiSel = -1;
 int wifiScroll = 0;
 float cubeAngle = 0.0f;
 uint32_t cubeTimer = 0;
@@ -139,8 +158,6 @@ void drawWifiList() {
 // --- Keyboard ---
 const char* kbLower = "qwertyuiopasdfghjklzxcvbnm";
 const char* kbUpper = "QWERTYUIOPASDFGHJKLZXCVBNM";
-const char* kbNum = "1234567890";
-const char* kbSym = "!@#$%^&*()_+-=[]{};:',.<>/?\\|~`";
 
 void drawKeyboard() {
   tft.fillScreen(TFT_BLACK);
@@ -149,7 +166,6 @@ void drawKeyboard() {
   tft.setTextDatum(ML_DATUM); tft.setTextColor(TFT_WHITE, 0x2104);
   tft.drawString(inputBuf.length() > 0 ? inputBuf : "_", 16, 55, 2);
 
-  // Клавиши: 4 строки по 10 + спец
   int y0 = 80;
   String letters = shiftOn ? kbUpper : kbLower;
   for (int i = 0; i < 26; i++) {
@@ -157,7 +173,6 @@ void drawKeyboard() {
     int x = 6 + col * 23, y = y0 + row * 30;
     button(x, y, 21, 26, String(letters[i]), 0x39E7);
   }
-  // Цифры и спец
   button(6, 170, 21, 26, "123", 0x8410);
   button(30, 170, 21, 26, "@", 0x8410);
   button(54, 170, 21, 26, ".", 0x8410);
@@ -167,7 +182,7 @@ void drawKeyboard() {
   button(150, 170, 21, 26, "=", 0x8410);
   button(174, 170, 21, 26, "?", 0x8410);
   button(198, 170, 21, 26, "!", 0x8410);
-  // Bottom row
+
   button(6, 204, 60, 28, shiftOn ? "ABC" : "SHIFT", 0x8410);
   button(70, 204, 60, 28, "SPACE", 0x8410);
   button(134, 204, 40, 28, "DEL", 0x2104);
@@ -230,7 +245,7 @@ void drawHome() {
   tft.fillRoundRect(70, 310, 100, 5, 2, TFT_WHITE);
 }
 
-// --- Calculator / Stopwatch (без изменений) ---
+// --- Calculator / Stopwatch ---
 void drawCalcValue() {
   tft.fillRect(0, 58, 240, 34, TFT_BLACK);
   tft.setTextDatum(MR_DATUM); tft.setTextColor(TFT_WHITE, TFT_BLACK); tft.drawString(cur, 232, 75, 4);
