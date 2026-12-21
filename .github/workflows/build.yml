@@ -1,0 +1,19 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: pip install platformio==6.1.16 esptool==4.8.1
+      - run: pio run
+      - run: >
+          esptool.py --chip esp32 merge_bin -o CYD_iOS.bin --flash_size 4MB
+          0x1000 .pio/build/cyd/bootloader.bin
+          0x8000 .pio/build/cyd/partitions.bin
+          0xe000 ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin
+          0x10000 .pio/build/cyd/firmware.bin
+      - uses: actions/upload-artifact@v4
+        with: {name: CYD_iOS, path: CYD_iOS.bin}
