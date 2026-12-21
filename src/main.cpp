@@ -49,7 +49,8 @@ bool langRU = false;
 String wifiSSID = "", wifiPass = "", bridgeIP = "192.168.1.100";
 String inputBuf = "";
 bool shiftOn = false;
-bool numMode = false;          // <-- режим цифр 0–9
+bool numMode = false;
+bool showPass = false;            // <-- показать пароль
 String kbTarget = "wifi";
 std::vector<String> wifiNetworks;
 int wifiScroll = 0;
@@ -150,7 +151,36 @@ void drawWifiList() {
 const char* kbLower = "qwertyuiopasdfghjklzxcvbnm";
 const char* kbUpper = "QWERTYUIOPASDFGHJKLZXCVBNM";
 
-// === КЛАВИАТУРА С ПОЛНОЙ СЕТКОЙ ЦИФР 0–9 ===
+struct KRect { int x, y, w, h; String label; uint16_t col; };
+std::vector<KRect> numKeys;
+
+void buildNumKeys() {
+  numKeys.clear();
+  const char* k[4][3] = {
+    {"1","2","3"},
+    {"4","5","6"},
+    {"7","8","9"},
+    {".","0","DEL"}
+  };
+  for (int r = 0; r < 4; r++) {
+    for (int c = 0; c < 3; c++) {
+      KRect kr;
+      kr.x = 10 + c * 76;
+      kr.y = 78 + r * 34;
+      kr.w = 70;
+      kr.h = 30;
+      kr.label = k[r][c];
+      kr.col = (kr.label == "DEL") ? 0x2104 : 0x39E7;
+      numKeys.push_back(kr);
+    }
+  }
+  KRect abc; abc.x = 10; abc.y = 214; abc.w = 70; abc.h = 30; abc.label = "ABC"; abc.col = 0x8410; numKeys.push_back(abc);
+  KRect sp;  sp.x = 84;  sp.y = 214; sp.w = 70;  sp.h = 30; sp.label = "SPACE"; sp.col = 0x8410; numKeys.push_back(sp);
+  KRect ok;  ok.x = 158; ok.y = 214; ok.w = 72;  ok.h = 30; ok.label = "OK";    ok.col = 0x0500; numKeys.push_back(ok);
+  KRect eye; eye.x = 10; eye.y = 250; eye.w = 108; eye.h = 30; eye.label = showPass ? "HIDE" : "SHOW"; eye.col = 0x8410; numKeys.push_back(eye);
+  KRect cn;  cn.x = 122;  cn.y = 250; cn.w = 108; cn.h = 30; cn.label = "Cancel"; cn.col = 0x39E7; numKeys.push_back(cn);
+}
+
 void drawKeyboard() {
   tft.fillScreen(TFT_BLACK);
   String title = kbTarget == "ssid" ? tr("Wi-Fi Name (SSID)", "Имя Wi-Fi (SSID)")
@@ -160,7 +190,7 @@ void drawKeyboard() {
   tft.fillRoundRect(10, 36, 220, 28, 6, 0x2104);
   tft.setTextDatum(ML_DATUM); tft.setTextColor(TFT_WHITE, 0x2104);
   String show = inputBuf.length() > 0 ? inputBuf : "_";
-  if (kbTarget == "wifi") {
+  if (kbTarget == "wifi" && !showPass) {
     show = "";
     for (int i = 0; i < inputBuf.length(); i++) show += "*";
     if (show == "") show = "_";
@@ -168,7 +198,6 @@ void drawKeyboard() {
   tft.drawString(show, 16, 50, 2);
 
   if (!numMode) {
-    // Буквы A–Z
     int y0 = 72;
     String letters = shiftOn ? kbUpper : kbLower;
     for (int i = 0; i < 26; i++) {
@@ -176,7 +205,6 @@ void drawKeyboard() {
       int x = 6 + col * 23, y = y0 + row * 30;
       button(x, y, 21, 26, String(letters[i]), 0x39E7);
     }
-    // Нижняя строка буквенного режима — только переключатель 123 + пара символов
     button(6, 170, 60, 28, "123", 0x8410);
     button(70, 170, 60, 28, "@", 0x8410);
     button(134, 170, 52, 28, ".", 0x8410);
@@ -186,29 +214,11 @@ void drawKeyboard() {
     button(70, 204, 60, 28, "SPACE", 0x8410);
     button(134, 204, 40, 28, "DEL", 0x2104);
     button(178, 204, 56, 28, "OK", 0x0500);
-    button(6, 240, 228, 28, tr("Cancel", "Отмена"), 0x39E7);
+    button(6, 240, 108, 28, showPass ? "HIDE" : "SHOW", 0x8410);
+    button(122, 240, 108, 28, tr("Cancel", "Отмена"), 0x39E7);
   } else {
-    // ЦИФРОВОЙ РЕЖИМ: 3x4 сетка 0–9 + . -
-    const char* keys[4][3] = {
-      {"1","2","3"},
-      {"4","5","6"},
-      {"7","8","9"},
-      {".","0","-"}
-    };
-    for (int r = 0; r < 4; r++) {
-      for (int c = 0; c < 3; c++) {
-        int x = 10 + c * 76;
-        int y = 78 + r * 34;
-        button(x, y, 70, 30, keys[r][c], 0x39E7);
-      }
-    }
-    // Справа колонка управления
-    button(238 - 76, 78, 70, 30, "ABC", 0x8410);
-    button(238 - 76, 112, 70, 30, "DEL", 0x2104);
-    button(238 - 76, 146, 70, 30, "OK", 0x0500);
-    button(238 - 76, 180, 70, 30, tr("Cancel", "Отмена"), 0x39E7);
-    // внизу — подсказка/поле
-    button(10, 220, 150, 30, tr("SPACE", "Пробел"), 0x8410);
+    buildNumKeys();
+    for (auto &k : numKeys) button(k.x, k.y, k.w, k.h, k.label, k.col);
   }
 }
 
@@ -216,6 +226,7 @@ void kbKey(String k) {
   if (k == "123") { numMode = true; drawKeyboard(); return; }
   if (k == "ABC") { numMode = false; drawKeyboard(); return; }
   if (k == "SHIFT" || k == "abc") { shiftOn = !shiftOn; drawKeyboard(); return; }
+  if (k == "SHOW" || k == "HIDE") { showPass = !showPass; drawKeyboard(); return; }
   if (k == "SPACE") { inputBuf += " "; drawKeyboard(); return; }
   if (k == "DEL") { if (inputBuf.length() > 0) inputBuf.remove(inputBuf.length() - 1); drawKeyboard(); return; }
   if (k == "OK") {
@@ -236,11 +247,12 @@ void kbKey(String k) {
     }
     inputBuf = "";
     numMode = false;
+    showPass = false;
     scr = WIFI_LIST;
     draw();
     return;
   }
-  if (k == "Cancel") { inputBuf = ""; numMode = false; scr = WIFI_LIST; draw(); return; }
+  if (k == "Cancel") { inputBuf = ""; numMode = false; showPass = false; scr = WIFI_LIST; draw(); return; }
   if (inputBuf.length() < 40) { inputBuf += k; drawKeyboard(); }
 }
 
@@ -397,6 +409,7 @@ void gesture(int x0, int y0, int x, int y) {
         inputBuf = "";
         kbTarget = "wifi";
         numMode = false;
+        showPass = false;
         scr = WIFI_KEYBOARD;
         draw();
       }
@@ -406,6 +419,7 @@ void gesture(int x0, int y0, int x, int y) {
       inputBuf = "";
       kbTarget = "ssid";
       numMode = false;
+      showPass = false;
       scr = WIFI_KEYBOARD;
       draw();
       return;
@@ -438,30 +452,17 @@ void gesture(int x0, int y0, int x, int y) {
         if (x < 174) { kbKey("DEL"); return; }
         kbKey("OK"); return;
       }
-      if (y >= 240 && y < 268) { kbKey("Cancel"); return; }
+      if (y >= 240 && y < 268) {
+        if (x < 118) { kbKey(showPass ? "HIDE" : "SHOW"); return; }
+        kbKey("Cancel"); return;
+      }
     } else {
-      // Цифровой режим
-      if (y >= 78 && y < 78 + 34 * 4) {
-        int r = (y - 78) / 34;
-        int c = (x - 10) / 76;
-        if (c >= 0 && c < 3 && x < 10 + 3 * 76) {
-          const char* keys[4][3] = {
-            {"1","2","3"},
-            {"4","5","6"},
-            {"7","8","9"},
-            {".","0","-"}
-          };
-          kbKey(keys[r][c]); return;
+      if (numKeys.empty()) buildNumKeys();
+      for (auto &k : numKeys) {
+        if (x >= k.x && x < k.x + k.w && y >= k.y && y < k.y + k.h) {
+          kbKey(k.label); return;
         }
       }
-      // правая колонка
-      if (x >= 238 - 76) {
-        if (y >= 78 && y < 112) { kbKey("ABC"); return; }
-        if (y >= 112 && y < 146) { kbKey("DEL"); return; }
-        if (y >= 146 && y < 180) { kbKey("OK"); return; }
-        if (y >= 180 && y < 214) { kbKey("Cancel"); return; }
-      }
-      if (y >= 220 && y < 250) { kbKey("SPACE"); return; }
     }
   }
   if (scr == APPSTORE) {
