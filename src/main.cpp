@@ -5,8 +5,6 @@
 #include <Preferences.h>
 #include <WiFi.h>
 #include <HTTPClient.h>
-#include <Wire.h>
-#include <Adafruit_BMP280.h>
 #include <math.h>
 #include <vector>
 #include <utility>
@@ -30,13 +28,11 @@ void drawCalc();
 void drawWatch();
 void calibrate();
 TS_Point waitTap();
-void animateTransition(int from, int to, int type);
 
 TFT_eSPI tft;
 SPIClass tspi(VSPI);
 XPT2046_Touchscreen ts(33, 36);
 Preferences prefs;
-Adafruit_BMP280 bmp;
 
 enum Screen {
   SPLASH, LOCK, HOME, CALC, WATCH, SETTINGS,
@@ -58,10 +54,6 @@ std::vector<String> wifiNetworks;
 int wifiScroll = 0;
 float cubeAngle = 0.0f;
 uint32_t cubeTimer = 0;
-
-bool bmpFound = false;
-float pressureHpa = 1013.25f;
-uint32_t lastPressRead = 0;
 
 int nowMin() { return (baseMin + millis() / 60000) % 1440; }
 String hhmm() { char b[6]; snprintf(b, 6, "%d:%02d", nowMin() / 60, nowMin() % 60); return b; }
@@ -89,47 +81,15 @@ void drawSplash() {
   tft.fillScreen(TFT_BLACK);
   text("ESP32 OS", 120, 130, 6, TFT_WHITE, TFT_BLACK);
   text("v1.0", 120, 170, 2, TFT_WHITE, TFT_BLACK);
-  for (int i = 0; i < 100; i += 5) {
-    tft.fillRoundRect(60, 250, 120 * i / 100, 6, 3, TFT_WHITE);
-    delay(20);
-  }
-  delay(300);
+  tft.fillRoundRect(60, 250, 120, 6, 3, TFT_WHITE);
 }
 
-// === ЭКРАН БЛОКИРОВКИ: ТОЛЬКО СВАЙП, БЕЗ ПАРОЛЯ ===
 void drawLock() {
   gradient();
   tft.setTextColor(TFT_WHITE); tft.setTextDatum(MC_DATUM);
   tft.drawString(hhmm(), 120, 80, 6);
   tft.drawString(tr("Swipe up to unlock", "Свайп вверх для входа"), 120, 285, 2);
   tft.fillRoundRect(70, 305, 100, 5, 2, TFT_WHITE);
-}
-
-void animateTransition(int from, int to, int type) {
-  if (type == 0) {
-    for (int off = 0; off < 320; off += 20) {
-      drawLock();
-      tft.fillRect(0, 0, 240, off, TFT_BLACK);
-      delay(10);
-    }
-  } else if (type == 1) {
-    for (int i = 0; i < 6; i++) {
-      tft.fillScreen(TFT_BLACK);
-      scr = (Screen)to;
-      draw();
-      delay(25);
-    }
-  } else {
-    for (int i = 0; i < 8; i++) {
-      tft.fillScreen(TFT_BLACK);
-      delay(15);
-      scr = (Screen)to;
-      draw();
-      delay(15);
-    }
-  }
-  scr = (Screen)to;
-  draw();
 }
 
 void drawCube() {
@@ -249,7 +209,6 @@ void drawSettings() {
   button(125, 208, 95, 36, tr("Wi-Fi", "Wi-Fi"), 0x39E7);
   button(20, 250, 95, 36, tr("Bridge IP", "IP моста"), 0x39E7);
   button(125, 250, 95, 36, tr("Apps", "Store"), 0x39E7);
-  text(tr("Pressure ", "Давление ") + (bmpFound ? String(pressureHpa, 1) + " hPa" : "-- hPa"), 120, 300, 2, TFT_WHITE, TFT_BLACK);
 }
 
 void drawHome() {
@@ -267,7 +226,6 @@ void drawHome() {
   button(14, 150, 60, 60, "Store", 0x8410);
   button(90, 150, 60, 60, "Wi-Fi", 0x8410);
   button(166, 150, 60, 60, "Cube", 0x8410);
-  text((bmpFound ? String(pressureHpa, 1) + " hPa" : "-- hPa"), 200, 250, 2, TFT_WHITE, 0x2000);
   tft.fillRoundRect(70, 310, 100, 5, 2, TFT_WHITE);
 }
 
@@ -351,19 +309,17 @@ void calcKey(String k) {
 
 void gesture(int x0, int y0, int x, int y) {
   if (scr == LOCK) {
-    if (y0 - y > 60) { animateTransition(LOCK, HOME, 0); }
+    if (y0 - y > 60) { scr = HOME; draw(); }
     return;
   }
-  if (y0 > 295) { animateTransition(scr, HOME, 2); return; }
+  if (y0 > 295) { scr = HOME; draw(); return; }
   if (scr == HOME) {
-    if (y > 35 && y < 125) {
-      int to = x < 82 ? CALC : x < 158 ? WATCH : SETTINGS;
-      animateTransition(HOME, to, 1); return;
-    }
+    if (y > 35 && y < 125) { scr = x < 82 ? CALC : x < 158 ? WATCH : SETTINGS; draw(); return; }
     if (y > 140 && y < 220) {
-      if (x < 82) { animateTransition(HOME, APPSTORE, 1); return; }
-      else if (x < 158) { scanWifi(); animateTransition(HOME, WIFI_LIST, 1); return; }
-      else { animateTransition(HOME, CUBE, 1); return; }
+      if (x < 82) scr = APPSTORE;
+      else if (x < 158) { scanWifi(); scr = WIFI_LIST; }
+      else scr = CUBE;
+      draw(); return;
     }
   }
   if (scr == CALC && y >= 96 && y < 306) {
@@ -381,11 +337,11 @@ void gesture(int x0, int y0, int x, int y) {
     if (y >= 166 && y <= 202) { baseMin = (baseMin + (x > 120 ? 1 : 60)) % 1440; draw(); return; }
     if (y >= 208 && y <= 244) {
       if (x < 120) { langRU = !langRU; draw(); return; }
-      else { scanWifi(); animateTransition(SETTINGS, WIFI_LIST, 1); return; }
+      else { scanWifi(); scr = WIFI_LIST; draw(); return; }
     }
     if (y >= 250 && y <= 286) {
       if (x < 120) { inputBuf = bridgeIP; kbTarget = "bridge"; scr = WIFI_KEYBOARD; draw(); return; }
-      else { animateTransition(SETTINGS, APPSTORE, 1); return; }
+      else { scr = APPSTORE; draw(); return; }
     }
   }
   if (scr == WIFI_LIST) {
@@ -402,7 +358,7 @@ void gesture(int x0, int y0, int x, int y) {
     }
     if (y >= 280) {
       if (x < 120) { scanWifi(); draw(); return; }
-      else { animateTransition(WIFI_LIST, HOME, 2); return; }
+      else { scr = HOME; draw(); return; }
     }
   }
   if (scr == WIFI_KEYBOARD) {
@@ -440,12 +396,12 @@ void gesture(int x0, int y0, int x, int y) {
       return;
     }
     if (y >= 170 && y <= 240) {
-      if (x < 120) { animateTransition(APPSTORE, CUBE, 1); cubeAngle = 0; cubeTimer = millis(); return; }
-      else { animateTransition(APPSTORE, HOME, 2); return; }
+      if (x < 120) { scr = CUBE; cubeAngle = 0; cubeTimer = millis(); draw(); return; }
+      else { scr = HOME; draw(); return; }
     }
   }
   if (scr == CUBE) {
-    if (y >= 280) { animateTransition(CUBE, HOME, 2); }
+    if (y >= 280) { scr = HOME; draw(); }
   }
 }
 
@@ -456,8 +412,6 @@ void setup() {
   ledcSetup(0, 5000, 8); ledcAttachPin(21, 0); ledcWrite(0, bright);
   tspi.begin(25, 39, 32, 33); ts.begin(tspi);
   prefs.begin("cyd");
-  Wire.begin();
-  bmpFound = bmp.begin(0x76);
   delay(500);
   if (digitalRead(0) == LOW || prefs.getBytes("cal", &cal, sizeof(cal)) != sizeof(cal)) calibrate();
   WiFi.mode(WIFI_STA);
@@ -480,11 +434,6 @@ void loop() {
       cubeAngle += 0.08f;
       drawCube();
     }
-  }
-  if (bmpFound && millis() - lastPressRead > 1000) {
-    lastPressRead = millis();
-    pressureHpa = bmp.readPressure() / 100.0f;
-    if (scr == HOME || scr == SETTINGS) draw();
   }
   if (!down && nowMin() != lastMin && scr != WATCH && scr != CALC) draw();
   delay(10);
