@@ -8,7 +8,6 @@
 #include <vector>
 #include <utility>
 
-// ================== ГЛОБАЛЬНЫЕ ==================
 TFT_eSPI tft;
 SPIClass tspi(VSPI);
 XPT2046_Touchscreen ts(33, 36);
@@ -34,15 +33,12 @@ std::vector<String> wifiNets;
 int wifiScroll = 0;
 float cubeAngle = 0.0f; uint32_t cubeTimer = 0;
 
-// Minecraft
 static const int MC_W = 5, MC_H = 4, MC_D = 5;
 uint8_t mcWorld[MC_W][MC_H][MC_D];
 float camX = 2.5f, camY = 3.0f, camZ = 5.5f, camYaw = 0.0f, camPitch = 0.3f;
 
-// Helper
 String helperQ = "", helperA = "";
 
-// ================== УТИЛИТЫ ==================
 int nowMin() { return (baseMin + millis() / 60000) % 1440; }
 String hhmm() { char b[6]; snprintf(b, 6, "%d:%02d", nowMin() / 60, nowMin() % 60); return b; }
 const char* tr(const char* en, const char* ru) { return langRU ? ru : en; }
@@ -65,7 +61,6 @@ void chrome(const char *title) {
   tft.fillRoundRect(70, 310, 100, 5, 2, TFT_WHITE);
 }
 
-// ================== ЭКРАНЫ ==================
 void drawSplash() {
   tft.fillScreen(TFT_BLACK);
   text("ESP32 OS", 120, 130, 6, TFT_WHITE, TFT_BLACK);
@@ -214,7 +209,6 @@ void drawAppStore() {
   button(130, 170, 90, 70, tr("Back", "Назад"), 0x39E7);
 }
 
-// ================== 3D CUBE ==================
 void drawCube() {
   tft.fillScreen(TFT_BLACK);
   text("3D Cube", 120, 20, 4, TFT_WHITE, TFT_BLACK);
@@ -235,7 +229,6 @@ void drawCube() {
   button(80, 280, 80, 28, tr("Back", "Назад"), 0x39E7);
 }
 
-// ================== MINECRAFT ==================
 void mcInit() {
   for (int x = 0; x < MC_W; x++) for (int y = 0; y < MC_H; y++) for (int z = 0; z < MC_D; z++)
     mcWorld[x][y][z] = (y < 2) ? (y == 1 ? 1 : 2) : 0;
@@ -276,7 +269,6 @@ void drawMinecraft() {
   button(110, 285, 95, 28, tr("Place", "Ставить"), 0x0500);
 }
 
-// ================== HELPER ==================
 String fracToStr(double v) {
   for (int d = 1; d <= 64; d++) {
     double n = v * d;
@@ -300,10 +292,8 @@ String helperAnswer(const String &q0) {
   if (q.indexOf("привет") >= 0 || q.indexOf("hello") >= 0) return "Hi!";
   if (q.indexOf("столица") >= 0) return "Москва";
 
-  // дробь: a/b op c/d
   int slash = q.indexOf('/');
   if (slash > 0) {
-    int sp = q.indexOf(' ');
     int opi = -1; char opc = 0;
     for (int i = 0; i < (int)q.length(); i++) {
       char c = q[i];
@@ -353,7 +343,6 @@ void drawHelper() {
   button(130, 160, 100, 40, tr("Back", "Назад"), 0x39E7);
 }
 
-// ================== РИСОВАЛКА ==================
 void draw() {
   lastMin = nowMin();
   if (scr == SPLASH) { drawSplash(); scr = LOCK; draw(); return; }
@@ -371,7 +360,6 @@ void draw() {
   if (scr == HELPER_KB) { drawKeyboard(); return; }
 }
 
-// ================== КАЛИБРОВКА ==================
 TS_Point waitTap() {
   while (ts.touched()) delay(20);
   while (!ts.touched()) delay(20);
@@ -391,7 +379,6 @@ void calibrate() {
   prefs.putBytes("cal", &cal, sizeof(cal));
 }
 
-// ================== ВВОД ==================
 void calcKey(String k) {
   if (k == "C") { cur = "0"; acc = 0; op = 0; fresh = true; }
   else if (k == "+-") cur = String(-cur.toDouble(), 6);
@@ -451,58 +438,79 @@ void kbKey(String k) {
   if (inputBuf.length() < 40) { inputBuf += k; drawKeyboard(); }
 }
 
-// ================== ЖЕСТЫ ==================
-void gesture(int x0, int y0, int x, int y) {
-  if (scr == LOCK) {
-    if (y0 - y > 60) { scr = HOME; draw(); }
-    return;
-  }
-  if (scr == HOME) {
-    if (y > 35 && y < 125) { scr = x < 82 ? CALC : x < 158 ? WATCH : SETTINGS; draw(); return; }
-    if (y > 140 && y < 220) {
-      if (x < 82) scr = APPSTORE;
-      else if (x < 158) { scanWifi(); scr = WIFI_LIST; }
-      else { mcInit(); scr = MINECRAFT; }
-      draw(); return;
-    }
-    if (y > 220 && y < 290 && x < 82) {
-      inputBuf = ""; kbTarget = "helper"; numMode = false; scr = WIFI_KB; draw(); return;
-    }
-  }
-  if (scr == CALC && y >= 96 && y < 306) {
-    int r = (y - 96) / 42, c = constrain((x - 4) / 59, 0, 3);
-    if (r == 4 && c == 1) c = 0;
-    calcKey(KEYS[r][c]); return;
-  }
-  if (scr == WATCH && y >= 190 && y <= 250) {
-    if (x > 120) { if (swRun) swAcc += millis() - swStart; else swStart = millis(); swRun = !swRun; }
-    else { swRun = false; swAcc = 0; }
+// === ОБРАБОТЧИКИ ЖЕСТОВ (разбиты, чтобы не терялись скобки) ===
+void gLock(int x0, int y0, int x, int y) {
+  if (y0 - y > 60) { scr = HOME; draw(); }
+}
+
+void gHome(int x0, int y0, int x, int y) {
+  if (y > 35 && y < 125) { scr = x < 82 ? CALC : x < 158 ? WATCH : SETTINGS; draw(); return; }
+  if (y > 140 && y < 220) {
+    if (x < 82) scr = APPSTORE;
+    else if (x < 158) { scanWifi(); scr = WIFI_LIST; }
+    else { mcInit(); scr = MINECRAFT; }
     draw(); return;
   }
-  if (scr == SETTINGS) {
-    if (y >= 92 && y <= 132) { bright = constrain(bright + (x > 120 ? 25 : -25), 30, 255); ledcWrite(0, bright); draw(); return; }
-    if (y >= 166 && y <= 202) { baseMin = (baseMin + (x > 120 ? 1 : 60)) % 1440; draw(); return; }
-    if (y >= 208 && y <= 244) {
-      if (x < 120) { langRU = !langRU; draw(); return; }
-      else { scanWifi(); scr = WIFI_LIST; draw(); return; }
-    }
-    if (y >= 250 && y <= 286) {
-      if (x < 120) { inputBuf = bridgeIP; kbTarget = "bridge"; numMode = true; scr = WIFI_KB; draw(); return; }
-      else { scr = APPSTORE; draw(); return; }
-    }
+  if (y > 220 && y < 290 && x < 82) {
+    inputBuf = ""; kbTarget = "helper"; numMode = false; scr = WIFI_KB; draw();
   }
-  if (scr == WIFI_LIST) {
-    if (y >= 60 && y < 240) {
-      int idx = wifiScroll + (y - 60) / 30;
-      if (idx < (int)wifiNets.size()) {
-        wifiSSID = wifiNets[idx]; inputBuf = ""; kbTarget = "wifi"; numMode = false; showPass = false;
-        scr = WIFI_KB; draw();
-      }
-      return;
+}
+
+void gCalc(int x0, int y0, int x, int y) {
+  if (y >= 96 && y < 306) {
+    int r = (y - 96) / 42, c = constrain((x - 4) / 59, 0, 3);
+    if (r == 4 && c == 1) c = 0;
+    calcKey(KEYS[r][c]);
+  }
+}
+
+void gWatch(int x0, int y0, int x, int y) {
+  if (y >= 190 && y <= 250) {
+    if (x > 120) { if (swRun) swAcc += millis() - swStart; else swStart = millis(); swRun = !swRun; }
+    else { swRun = false; swAcc = 0; }
+    draw();
+  }
+}
+
+void gSettings(int x0, int y0, int x, int y) {
+  if (y >= 92 && y <= 132) { bright = constrain(bright + (x > 120 ? 25 : -25), 30, 255); ledcWrite(0, bright); draw(); return; }
+  if (y >= 166 && y <= 202) { baseMin = (baseMin + (x > 120 ? 1 : 60)) % 1440; draw(); return; }
+  if (y >= 208 && y <= 244) {
+    if (x < 120) { langRU = !langRU; draw(); return; }
+    else { scanWifi(); scr = WIFI_LIST; draw(); return; }
+  }
+  if (y >= 250 && y <= 286) {
+    if (x < 120) { inputBuf = bridgeIP; kbTarget = "bridge"; numMode = true; scr = WIFI_KB; draw(); return; }
+    else { scr = APPSTORE; draw(); return; }
+  }
+}
+
+void gWifiList(int x0, int y0, int x, int y) {
+  if (y >= 60 && y < 240) {
+    int idx = wifiScroll + (y - 60) / 30;
+    if (idx < (int)wifiNets.size()) {
+      wifiSSID = wifiNets[idx]; inputBuf = ""; kbTarget = "wifi"; numMode = false; showPass = false;
+      scr = WIFI_KB; draw();
     }
-    if (y >= 245 && y < 273) {
-      inputBuf = ""; kbTarget = "ssid"; numMode = false; showPass = false; scr = WIFI_KB; draw(); return;
+    return;
+  }
+  if (y >= 245 && y < 273) {
+    inputBuf = ""; kbTarget = "ssid"; numMode = false; showPass = false; scr = WIFI_KB; draw(); return;
+  }
+  if (y >= 280) {
+    if (x < 120) { scanWifi(); draw(); return; }
+    else { scr = HOME; draw(); return; }
+  }
+}
+
+void gKeyboard(int x0, int y0, int x, int y) {
+  if (!numMode) {
+    String letters = shiftOn ? kbUpper : kbLower;
+    for (int i = 0; i < 26; i++) {
+      int row = i / 10, col = i % 10;
+      int bx = 6 + col * 23, by = 72 + row * 30;
+      if (x >= bx && x < bx + 21 && y >= by && y < by + 26) { kbKey(String(letters[i])); return; }
     }
-    if (y >= 280) {
-      if (x < 120) { scanWifi(); draw(); return; }
-    
+    if (y >= 170 && y < 198) {
+      if (x < 66) { kbKey("123"); return; }
+      if (x < 130) { kbKey("RU"); return; }
