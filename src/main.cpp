@@ -275,7 +275,7 @@ void drawMinecraft() {
       for (int dy = -1; dy <= 1; dy += 2)
         for (int dz = -1; dz <= 1; dz += 2)
           v[idx++] = mcProject(bx + dx*s, by + dy*s, bz + dz*s);
-    uint16_t col = (mcWorld[x][y][z] == 1 ? 0x8A22 : TFT_GRAY);
+    uint16_t col = (mcWorld[x][y][z] == 1 ? 0x8A22 : 0x7BEF);
     int edges[12][2] = {{0,1},{1,3},{3,2},{2,0},{4,5},{5,7},{7,6},{6,4},{0,4},{1,5},{2,6},{3,7}};
     for (auto &e : edges) tft.drawLine(v[e[0]].x, v[e[0]].y, v[e[1]].x, v[e[1]].y, col);
   }
