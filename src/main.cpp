@@ -4,42 +4,21 @@
 #include <XPT2046_Touchscreen.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include <FS.h>
+#include <LittleFS.h>
 #include <math.h>
 #include <vector>
-#include <utility>
-#include <IRremoteESP8266.h>
-#include <IRsend.h>
-#include <IRrecv.h>
 
 TFT_eSPI tft;
 SPIClass tspi(VSPI);
 XPT2046_Touchscreen ts(33, 36);
 Preferences prefs;
 
-const uint16_t IR_LED = 26;
-const uint16_t IR_RECV = 27;
-IRsend irsend(IR_LED);
-IRrecv irrecv(IR_RECV);
-decode_results irRes;
-bool irReady = false;
-
-const int BAT_PIN = 34;
-int batteryPct = 100;
-bool charging = false;
-bool usbPowered = false;
-uint32_t lastBat = 0;
-
-bool screenOn = true;
-bool fakeTouchId = true;
-
 enum Screen {
   SPLASH, LOCK, HOME, CALC, WATCH, SETTINGS,
-  WIFI_LIST, WIFI_KB, APPSTORE, INSTALL_CONFIRM,
-  SUBWAY_MENU, SUBWAY, SANTA, MINECRAFT, AIDA64, ABOUT, EASTER, SHADE,
-  IR_REMOTE
+  WIFI_LIST, WIFI_KB, CUBE3D, MINECRAFT, FLAPPY, INSTALLER
 };
 Screen scr = SPLASH;
-Screen prevScr = HOME;
 
 struct Cal { int sw, u0, u1, v0, v2; } cal;
 int bright = 200;
@@ -47,7 +26,7 @@ int baseMin = 561;
 int lastMin = -1;
 bool swRun = false;
 uint32_t swStart = 0, swAcc = 0, swDraw = 0;
-bool langRU = true, navAndroid = false;
+bool langRU = true;
 
 String cur = "0";
 double acc = 0;
@@ -60,27 +39,29 @@ String kbTarget = "wifi";
 std::vector<String> wifiNets;
 int wifiScroll = 0;
 
-float playerX = 120, playerY = 220, playerVY = 0, obstacleY = 40, obstacleSpeed = 3;
-bool playerJump = false, subwayRunning = false;
-int subwayScore = 0, currentLane = 1;
+float cubeAngle = 0.0f;
+uint32_t cubeTimer = 0;
 
-float santaY = 200, santaVY = 0, cactusX = 240;
-bool santaJump = false, santaRunning = false;
-int santaScore = 0;
-uint32_t santaTimer = 0;
-
-static const int MC_W = 5, MC_H = 4, MC_D = 5;
+static const int MC_W = 4, MC_H = 3, MC_D = 4;
 uint8_t mcWorld[MC_W][MC_H][MC_D];
-float camX = 2.5f, camY = 3.0f, camZ = 5.5f, camYaw = 0.0f, camPitch = 0.3f;
+float camX = 2.0f, camY = 2.5f, camZ = 4.5f, camYaw = 0.0f, camPitch = 0.3f;
 
-struct AppInfo { String name; uint16_t color; String type; int x; int y; };
-std::vector<AppInfo> icons;
-String pendingName = "Subway", pendingType = "subway";
-uint16_t pendingColor = 0x07E0;
+// Flappy
+float birdY = 120.0f;
+float birdVY = 0.0f;
+int pipeX = 240;
+int pipeGapY = 70;
+int pipeGapH = 80;
+int score = 0;
+bool flappyRunning = false;
+uint32_t flappyTimer = 0;
 
-int settingsTaps = 0;
-uint32_t tapTimer = 0;
-bool easterOn = false;
+// Батарея
+const int BAT_PIN = 34;
+int batteryPct = 100;
+bool charging = false;
+bool usbPowered = false;
+uint32_t lastBat = 0;
 
 int nowMin() { return (baseMin + millis() / 60000) % 1440; }
 String hhmm() { char b[6]; snprintf(b, 6, "%d:%02d", nowMin() / 60, nowMin() % 60); return b; }
@@ -96,38 +77,15 @@ void gradient() {
   for (int y = 0; y < 320; y++)
     tft.drawFastHLine(0, y, 240, tft.color565(30 + y / 3, 40, 160 - y / 5));
 }
-void navBar() {
-  if (navAndroid) {
-    tft.fillRect(0, 300, 240, 20, 0x18E3);
-    button(10, 302, 70, 16, "Back", 0x8410);
-    button(85, 302, 70, 16, "Home", 0x8410);
-    button(160, 302, 70, 16, "Rec", 0x8410);
-  } else {
-    tft.fillRoundRect(70, 305, 100, 5, 2, TFT_WHITE);
-  }
-}
+void homeBar() { tft.fillRoundRect(70, 305, 100, 5, 2, TFT_WHITE); }
 void chrome(const char *title) {
   tft.fillScreen(TFT_BLACK);
   text(hhmm(), 30, 10, 2, TFT_WHITE, TFT_BLACK);
   tft.drawRoundRect(205, 4, 26, 12, 3, TFT_WHITE);
   tft.fillRect(207, 6, 20, 8, TFT_GREEN);
   text(title, 120, 40, 4, TFT_WHITE, TFT_BLACK);
-  navBar();
+  homeBar();
 }
-
-void initIcons() {
-  icons.clear();
-  icons.push_back({"Calc", 0xFCA0, "calc", 14, 40});
-  icons.push_back({"Watch", 0x2104, "watch", 90, 40});
-  icons.push_back({"Set", 0x8410, "settings", 166, 40});
-  icons.push_back({"Store", 0x8410, "store", 14, 120});
-  icons.push_back({"WiFi", 0x05E0, "wifi", 90, 120});
-  icons.push_back({"MC", 0x07E0, "minecraft", 166, 120});
-  icons.push_back({"IR", 0xF800, "ir", 14, 200});
-  icons.push_back({"AIDA", 0x001F, "aida", 90, 200});
-  icons.push_back({"About", 0x8410, "about", 166, 200});
-}
-
 void drawBatterySmall(int x, int y) {
   tft.drawRoundRect(x, y, 26, 12, 3, TFT_WHITE);
   int bw = batteryPct * 20 / 100;
@@ -135,54 +93,34 @@ void drawBatterySmall(int x, int y) {
   if (charging) tft.drawString("+", x + 30, y - 2, 2);
 }
 
-void drawSplash() {
-  tft.fillScreen(TFT_BLACK);
-  text("ESP OS", 120, 120, 6, TFT_WHITE, TFT_BLACK);
-  text("CYD iOS", 120, 160, 2, TFT_WHITE, TFT_BLACK);
-}
-
+void drawSplash() { tft.fillScreen(TFT_BLACK); text("ESP OS", 120, 130, 6, TFT_WHITE, TFT_BLACK); }
 void drawLock() {
   gradient();
   tft.setTextColor(TFT_WHITE); tft.setTextDatum(MC_DATUM);
-  tft.drawString(hhmm(), 120, 70, 6);
-  tft.drawString(tr("Swipe up to unlock", "Свайп вверх"), 120, 280, 2);
+  tft.drawString(hhmm(), 120, 80, 6);
+  tft.drawString(tr("Swipe up", "Свайп вверх"), 120, 285, 2);
   drawBatterySmall(190, 4);
-  if (fakeTouchId) {
-    tft.drawCircle(120, 170, 28, TFT_WHITE);
-    tft.drawCircle(120, 170, 22, 0x39E7);
-    text("Touch ID", 120, 170, 2, TFT_WHITE, 0x0000);
-  }
-  navBar();
+  homeBar();
 }
-
 void drawHome() {
   gradient();
   tft.setTextColor(TFT_WHITE); tft.setTextDatum(MC_DATUM);
   tft.drawString(hhmm(), 30, 10, 2);
-  for (auto &ic : icons) {
-    button(ic.x, ic.y, 60, 60, ic.name.substring(0, 4), ic.color);
-    tft.drawString(ic.name, ic.x + 30, ic.y + 72, 2);
-  }
-  tft.fillRoundRect(8, 250, 224, 50, 14, 0x18E3);
-  button(20, 256, 44, 38, "Ph", 0x0500);
-  button(74, 256, 44, 38, "Go", 0x8410);
-  button(128, 256, 44, 38, "Sm", 0x07E0);
-  button(182, 256, 44, 38, "Lk", 0x2104);
-  navBar();
+  drawBatterySmall(190, 4);
+  button(14, 40, 60, 60, "+-", 0xFCA0);
+  button(90, 40, 60, 60, "00", 0x2104);
+  button(166, 40, 60, 60, "@", 0x8410);
+  button(14, 150, 60, 60, "Wi", 0x05E0);
+  button(90, 150, 60, 60, "3D", 0x001F);
+  button(166, 150, 60, 60, "MC", 0x07E0);
+  button(14, 220, 60, 60, "Fl", 0xF800);
+  homeBar();
 }
-
 void drawCalcValue() {
   tft.fillRect(0, 58, 240, 34, TFT_BLACK);
-  tft.setTextDatum(MR_DATUM); tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.drawString(cur, 232, 75, 4);
+  tft.setTextDatum(MR_DATUM); tft.setTextColor(TFT_WHITE, TFT_BLACK); tft.drawString(cur, 232, 75, 4);
 }
-const char *KEYS[5][4] = {
-  {"C","+-","%","/"},
-  {"7","8","9","x"},
-  {"4","5","6","-"},
-  {"1","2","3","+"},
-  {"0","",".","="}
-};
+const char *KEYS[5][4] = {{"C","+-","%","/"},{"7","8","9","x"},{"4","5","6","-"},{"1","2","3","+"},{"0","",".","="}};
 void drawCalc() {
   chrome("Calculator"); drawCalcValue();
   for (int r = 0; r < 5; r++) for (int c = 0; c < 4; c++) if (KEYS[r][c][0]) {
@@ -212,8 +150,6 @@ void drawSettings() {
   button(125, 166, 95, 36, "Min", 0x39E7);
   button(20, 208, 95, 36, langRU ? "RU" : "EN", 0x39E7);
   button(125, 208, 95, 36, "Wi-Fi", 0x39E7);
-  button(20, 250, 95, 36, fakeTouchId ? "ID: ON" : "ID: OFF", 0x39E7);
-  button(125, 250, 95, 36, navAndroid ? "Nav:And" : "Nav:iOS", 0x39E7);
   text("Bat " + String(batteryPct) + "%" + (charging ? " +" : ""), 120, 285, 2, TFT_WHITE, TFT_BLACK);
 }
 void drawWifiList() {
@@ -271,42 +207,29 @@ void drawKeyboard() {
     button(10, 250, 108, 30, showPass ? "HIDE" : "SHOW", 0x8410);
     button(122, 250, 108, 30, "Cancel", 0x39E7);
   }
-}void drawAppStore() {
-  chrome("App Store");
-  button(14, 70, 60, 60, "Sub", 0x07E0);
-  button(90, 70, 60, 60, "San", 0xF800);
-  button(166, 70, 60, 60, "Cub", 0x001F);
-  button(20, 180, 200, 40, "Install Subway", 0x0500);
-  button(20, 230, 200, 40, "Install Santa", 0x0500);
-}
-void drawSubwayMenu() {
-  chrome("Subway");
-  button(40, 90, 160, 50, "Start", 0x0500);
-}
-void drawSubway() {
+}void drawCube() {
   tft.fillScreen(TFT_BLACK);
-  for (int i = 0; i < 3; i++) tft.drawFastVLine(40 + i * 60, 40, 240, 0x39E7);
-  tft.fillRect((int)playerX, (int)playerY, 20, 30, TFT_CYAN);
-  tft.fillRect(40 + currentLane * 60 + 5, (int)obstacleY, 40, 40, TFT_RED);
-  text("Score: " + String(subwayScore), 120, 280, 2, TFT_WHITE, TFT_BLACK);
-  button(10, 285, 60, 25, "Jump", 0x39E7);
-  button(80, 285, 60, 25, "Left", 0x39E7);
-  button(150, 285, 60, 25, "Right", 0x39E7);
-  navBar();
-}
-void drawSanta() {
-  tft.fillScreen(TFT_BLACK);
-  text("Santa Run", 120, 20, 2, TFT_WHITE, TFT_BLACK);
-  tft.fillRect(0, 240, 240, 2, TFT_WHITE);
-  tft.fillCircle(40, (int)santaY, 12, TFT_RED);
-  tft.fillRect((int)cactusX, 210, 16, 30, TFT_GREEN);
-  text("Score: " + String(santaScore), 120, 280, 2, TFT_WHITE, TFT_BLACK);
-  navBar();
+  text("3D Cube", 120, 20, 4, TFT_WHITE, TFT_BLACK);
+  float v[8][3] = {{-1,-1,-1},{1,-1,-1},{1,1,-1},{-1,1,-1},{-1,-1,1},{1,-1,1},{1,1,1},{-1,1,1}};
+  int edges[12][2] = {{0,1},{1,2},{2,3},{3,0},{4,5},{5,6},{6,7},{7,4},{0,4},{1,5},{2,6},{3,7}};
+  for (int e = 0; e < 12; e++) {
+    float ax = v[edges[e][0]][0], ay = v[edges[e][0]][1], az = v[edges[e][0]][2];
+    float bx = v[edges[e][1]][0], by = v[edges[e][1]][1], bz = v[edges[e][1]][2];
+    float cy = cos(cubeAngle), sy = sin(cubeAngle);
+    float cx = cos(cubeAngle * 0.7f), sx = sin(cubeAngle * 0.7f);
+    float x1 = ax * cy - az * sy, z1 = ax * sy + az * cy;
+    float y1 = ay * cx - z1 * sx; z1 = ay * sx + z1 * cx;
+    float x2 = bx * cy - bz * sy, z2 = bx * sy + bz * cy;
+    float y2 = by * cx - z2 * sx; z2 = by * sx + z2 * cx;
+    tft.drawLine(120 + (int)(x1 * 60 / (3.0f - z1)), 160 + (int)(y1 * 60 / (3.0f - z1)),
+                 120 + (int)(x2 * 60 / (3.0f - z2)), 160 + (int)(y2 * 60 / (3.0f - z2)), TFT_WHITE);
+  }
+  homeBar();
 }
 void mcInit() {
   for (int x = 0; x < MC_W; x++) for (int y = 0; y < MC_H; y++) for (int z = 0; z < MC_D; z++) mcWorld[x][y][z] = 0;
   for (int x = 0; x < MC_W; x++) for (int z = 0; z < MC_D; z++) { mcWorld[x][0][z] = 2; mcWorld[x][1][z] = 1; }
-  camX = 2.5f; camY = 3.0f; camZ = 5.5f; camYaw = 0.0f; camPitch = 0.3f;
+  camX = 2.0f; camY = 2.5f; camZ = 4.5f; camYaw = 0.0f; camPitch = 0.3f;
 }
 struct Pt2 { int x; int y; };
 Pt2 mcProject(float x, float y, float z) {
@@ -315,7 +238,7 @@ Pt2 mcProject(float x, float y, float z) {
   float x1 = dx * cy - dz * sy, z1 = dx * sy + dz * cy;
   float cx = cos(camPitch), sx = sin(camPitch);
   float y1 = dy * cx - z1 * sx, z2 = dy * sx + z1 * cx;
-  float f = 200.0f / (z2 + 0.1f);
+  float f = 180.0f / (z2 + 0.1f);
   Pt2 p; p.x = 120 + (int)(x1 * f); p.y = 160 - (int)(y1 * f); return p;
 }
 void drawMinecraft() {
@@ -337,58 +260,27 @@ void drawMinecraft() {
   button(160, 250, 45, 30, ">", 0x39E7);
   button(10, 285, 95, 28, "Break", 0x2104);
   button(110, 285, 95, 28, "Place", 0x0500);
-  navBar();
+  homeBar();
 }
-void drawIR() {
-  chrome("IR Remote");
-  button(20, 70, 90, 45, "Power", 0xF800);
-  button(130, 70, 90, 45, "Mute", 0x8410);
-  button(20, 125, 90, 45, "Vol+", 0x39E7);
-  button(130, 125, 90, 45, "Vol-", 0x39E7);
-  button(20, 180, 90, 45, "Ch+", 0x39E7);
-  button(130, 180, 90, 45, "Ch-", 0x39E7);
-  text(irReady ? "IR ready" : "IR no recv", 120, 245, 2, irReady ? TFT_GREEN : TFT_RED, TFT_BLACK);
-}
-void drawAIDA64() {
-  chrome("AIDA64");
-  tft.setTextDatum(TL_DATUM); tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.drawString("Chip: ESP32-S3", 10, 60, 2);
-  tft.drawString("CPU: " + String(getCpuFrequencyMhz()) + " MHz", 10, 85, 2);
-  tft.drawString("Flash: " + String(ESP.getFlashChipSize() / 1048576) + " MB", 10, 110, 2);
-  tft.drawString("RAM: " + String(ESP.getFreeHeap() / 1024) + " KB", 10, 135, 2);
-  tft.drawString("Bat: " + String(batteryPct) + "%" + (charging ? " CHG" : ""), 10, 160, 2);
-}
-void drawAbout() {
-  chrome("About");
-  tft.setTextDatum(MC_DATUM); tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  text("ESP OS", 120, 80, 6, TFT_WHITE, TFT_BLACK);
-  text("CYD iOS", 120, 120, 4, TFT_WHITE, TFT_BLACK);
-  text("v6.0", 120, 150, 2, TFT_WHITE, TFT_BLACK);
-}
-void drawInstallConfirm() {
+void drawFlappy() {
   tft.fillScreen(TFT_BLACK);
-  tft.fillRoundRect(20, 40, 200, 240, 16, 0x2104);
-  tft.fillRoundRect(90, 70, 60, 60, 12, pendingColor);
-  text(pendingName, 120, 160, 4, TFT_WHITE, 0x2104);
-  text("Install?", 120, 200, 2, TFT_WHITE, 0x2104);
-  button(40, 230, 70, 30, "Install", 0x0500);
-  button(130, 230, 70, 30, "Cancel", 0x39E7);
+  tft.fillRect(0, 300, 240, 2, TFT_WHITE);
+  tft.fillRect(pipeX, 0, 30, pipeGapY, TFT_GREEN);
+  tft.fillRect(pipeX, pipeGapY + pipeGapH, 30, 300 - pipeGapY - pipeGapH, TFT_GREEN);
+  tft.fillCircle(60, (int)birdY, 10, TFT_YELLOW);
+  text("Score " + String(score), 120, 20, 2, TFT_WHITE, TFT_BLACK);
+  homeBar();
 }
-void drawEaster() {
-  tft.fillScreen(TFT_BLACK);
-  text("ESP OS 1", 120, 150, 6, TFT_WHITE, TFT_BLACK);
-  text("Tap to start", 120, 190, 2, TFT_WHITE, TFT_BLACK);
-  navBar();
-}
-void drawShade() {
-  tft.fillRoundRect(0, 0, 240, 170, 0, 0x18E3);
-  tft.setTextDatum(TL_DATUM); tft.setTextColor(TFT_WHITE, 0x18E3);
-  tft.drawString(hhmm(), 10, 10, 2);
-  tft.drawString("Wi-Fi: " + String(WiFi.status() == WL_CONNECTED ? "ON" : "OFF"), 100, 10, 2);
-  tft.drawString("Lang: " + String(langRU ? "RU" : "EN"), 100, 35, 2);
-  button(10, 60, 100, 30, "Wi-Fi", 0x05E0);
-  button(130, 60, 100, 30, "Lang", 0x8410);
-  button(10, 100, 220, 30, "Close", 0x39E7);
+void updateBattery() {
+  int raw = analogRead(BAT_PIN);
+  float v = raw * 3.3f / 4095.0f * 2.0f;
+  batteryPct = constrain((int)((v - 3.0f) / 1.2f * 100.0f), 0, 100);
+  usbPowered = v > 4.6f;
+  charging = usbPowered && batteryPct < 100;
+  if (batteryPct <= 5 && !usbPowered) {
+    ledcWrite(0, 0);
+    esp_deep_sleep_start();
+  }
 }
 void draw() {
   lastMin = nowMin();
@@ -400,17 +292,9 @@ void draw() {
   if (scr == SETTINGS) { drawSettings(); return; }
   if (scr == WIFI_LIST) { drawWifiList(); return; }
   if (scr == WIFI_KB) { drawKeyboard(); return; }
-  if (scr == APPSTORE) { drawAppStore(); return; }
-  if (scr == SUBWAY_MENU) { drawSubwayMenu(); return; }
-  if (scr == SUBWAY) { drawSubway(); return; }
-  if (scr == SANTA) { drawSanta(); return; }
+  if (scr == CUBE3D) { drawCube(); return; }
   if (scr == MINECRAFT) { drawMinecraft(); return; }
-  if (scr == IR_REMOTE) { drawIR(); return; }
-  if (scr == AIDA64) { drawAIDA64(); return; }
-  if (scr == ABOUT) { drawAbout(); return; }
-  if (scr == INSTALL_CONFIRM) { drawInstallConfirm(); return; }
-  if (scr == EASTER) { drawEaster(); return; }
-  if (scr == SHADE) { drawShade(); return; }
+  if (scr == FLAPPY) { drawFlappy(); return; }
 }
 TS_Point waitTap() {
   while (ts.touched()) delay(20);
@@ -433,27 +317,6 @@ void calibrate() {
   if (cal.sw) { cal.u0 = p[0].y; cal.u1 = p[1].y; cal.v0 = p[0].x; cal.v2 = p[2].x; }
   else { cal.u0 = p[0].x; cal.u1 = p[1].x; cal.v0 = p[0].y; cal.v2 = p[2].y; }
   prefs.putBytes("cal", &cal, sizeof(cal));
-}
-void updateBattery() {
-  int raw = analogRead(BAT_PIN);
-  float v = raw * 3.3f / 4095.0f * 2.0f;
-  batteryPct = constrain((int)((v - 3.0f) / 1.2f * 100.0f), 0, 100);
-  usbPowered = v > 4.6f;
-  charging = usbPowered && batteryPct < 100;
-  if (batteryPct <= 5 && !usbPowered) {
-    ledcWrite(0, 0);
-    esp_deep_sleep_start();
-  }
-}
-void screenOff() {
-  ledcWrite(0, 0);
-  screenOn = false;
-  delay(50);
-  esp_light_sleep_start();
-  screenOn = true;
-  ledcWrite(0, bright);
-  scr = LOCK;
-  draw();
 }
 void calcKey(String k) {
   if (k == "C") { cur = "0"; acc = 0; op = 0; fresh = true; }
@@ -501,49 +364,40 @@ void kbKey(String k) {
   if (inputBuf.length() < 40) { inputBuf += k; drawKeyboard(); }
 }
 void gesture(int x0, int y0, int x, int y) {
-  if (y0 < 15 && y - y0 > 40 && scr != SHADE) { prevScr = scr; scr = SHADE; draw(); return; }
   if (y0 > 295 && y0 - y > 40 && scr != LOCK && scr != SPLASH) { scr = HOME; draw(); return; }
-  if (scr == SHADE) {
-    if (y >= 100 && y <= 130) { scr = prevScr; draw(); return; }
-    if (y >= 60 && y <= 90) {
-      if (x < 120) {
-        WiFi.mode(WIFI_STA); WiFi.disconnect(); delay(100); wifiNets.clear();
-        int n = WiFi.scanNetworks(false, true);
-        for (int i = 0; i < n && i < 20; i++) wifiNets.push_back(WiFi.SSID(i));
-        scr = WIFI_LIST;
-      } else langRU = !langRU;
-      draw(); return;
-    }
-    return;
-  }
   if (scr == LOCK) {
-    if (fakeTouchId && x > 90 && x < 150 && y > 140 && y < 200) { scr = HOME; draw(); return; }
     if (y0 - y > 60) { scr = HOME; draw(); }
     return;
   }
   if (scr == HOME) {
-    for (int i = 0; i < (int)icons.size(); i++) {
-      if (x >= icons[i].x && x < icons[i].x + 60 && y >= icons[i].y && y < icons[i].y + 60) {
-        if (icons[i].type == "calc") scr = CALC;
-        else if (icons[i].type == "watch") scr = WATCH;
-        else if (icons[i].type == "settings") scr = SETTINGS;
-        else if (icons[i].type == "store") scr = APPSTORE;
-        else if (icons[i].type == "wifi") {
-          WiFi.mode(WIFI_STA); WiFi.disconnect(); delay(100); wifiNets.clear();
-          int n = WiFi.scanNetworks(false, true);
-          for (int k = 0; k < n && k < 20; k++) wifiNets.push_back(WiFi.SSID(k));
-          scr = WIFI_LIST;
-        } else if (icons[i].type == "minecraft") { mcInit(); scr = MINECRAFT; }
-        else if (icons[i].type == "ir") scr = IR_REMOTE;
-        else if (icons[i].type == "aida") scr = AIDA64;
-        else if (icons[i].type == "about") scr = ABOUT;
-        draw(); return;
+    if (y > 35 && y < 125) {
+      if (x < 82) scr = CALC;
+      else if (x < 158) scr = WATCH;
+      else scr = SETTINGS;
+      draw(); return;
+    }
+    if (y > 140 && y < 220) {
+      if (x < 82) {
+        WiFi.mode(WIFI_STA); WiFi.disconnect(); delay(100); wifiNets.clear();
+        int n = WiFi.scanNetworks(false, true);
+        for (int i = 0; i < n && i < 20; i++) wifiNets.push_back(WiFi.SSID(i));
+        scr = WIFI_LIST;
+      } else if (x < 158) {
+        scr = CUBE3D; cubeAngle = 0; cubeTimer = millis();
+      } else {
+        mcInit(); scr = MINECRAFT;
       }
+      draw(); return;
     }
-    if (y >= 250 && y <= 300) {
-      if (x >= 20 && x < 64) { scr = HOME; draw(); return; }
-      if (x >= 182 && x < 226) { screenOff(); return; }
+    if (y > 220 && y < 300 && x < 82) {
+      score = 0; birdY = 120; birdVY = 0; pipeX = 240;
+      flappyRunning = true; scr = FLAPPY;
+      draw(); return;
     }
+    return;
+  }
+  if (scr == FLAPPY) {
+    if (flappyRunning) birdVY = -5.0f;
     return;
   }
   if (scr == CALC && y >= 96 && y < 306) {
@@ -560,15 +414,13 @@ void gesture(int x0, int y0, int x, int y) {
     if (y >= 92 && y <= 132) { bright = constrain(bright + (x > 120 ? 25 : -25), 30, 255); ledcWrite(0, bright); draw(); return; }
     if (y >= 166 && y <= 202) { baseMin = (baseMin + (x > 120 ? 1 : 60)) % 1440; draw(); return; }
     if (y >= 208 && y <= 244) {
-      if (x < 120) { langRU = !langRU; draw(); return; }
-      WiFi.mode(WIFI_STA); WiFi.disconnect(); delay(100); wifiNets.clear();
-      int n = WiFi.scanNetworks(false, true);
-      for (int i = 0; i < n && i < 20; i++) wifiNets.push_back(WiFi.SSID(i));
-      scr = WIFI_LIST; draw(); return;
-    }
-    if (y >= 250 && y <= 286) {
-      if (x < 120) fakeTouchId = !fakeTouchId;
-      else navAndroid = !navAndroid;
+      if (x < 120) langRU = !langRU;
+      else {
+        WiFi.mode(WIFI_STA); WiFi.disconnect(); delay(100); wifiNets.clear();
+        int n = WiFi.scanNetworks(false, true);
+        for (int i = 0; i < n && i < 20; i++) wifiNets.push_back(WiFi.SSID(i));
+        scr = WIFI_LIST;
+      }
       draw(); return;
     }
     return;
@@ -635,35 +487,7 @@ void gesture(int x0, int y0, int x, int y) {
     }
     return;
   }
-  if (scr == APPSTORE) {
-    if (y >= 180 && y <= 220) { pendingName = "Subway"; pendingColor = 0x07E0; pendingType = "subway"; scr = INSTALL_CONFIRM; draw(); return; }
-    if (y >= 230 && y <= 270) { pendingName = "Santa"; pendingColor = 0xF800; pendingType = "santa"; scr = INSTALL_CONFIRM; draw(); return; }
-    return;
-  }
-  if (scr == INSTALL_CONFIRM) {
-    if (y >= 230 && y <= 260 && x < 120) {
-      AppInfo a; a.name = pendingName; a.color = pendingColor; a.type = pendingType; a.x = 14; a.y = 270;
-      icons.push_back(a);
-    }
-    scr = APPSTORE; draw(); return;
-  }
-  if (scr == SUBWAY_MENU) {
-    if (y >= 90 && y <= 140) {
-      subwayScore = 0; currentLane = 1; obstacleY = 40; playerY = 220; playerJump = false; subwayRunning = true;
-      scr = SUBWAY; draw();
-    }
-    return;
-  }
-  if (scr == SUBWAY) {
-    if (y >= 285) {
-      if (x < 70) playerJump = true;
-      else if (x < 140) currentLane = constrain(currentLane - 1, 0, 2);
-      else currentLane = constrain(currentLane + 1, 0, 2);
-      drawSubway();
-    }
-    return;
-  }
-  if (scr == SANTA) { if (!santaJump) { santaJump = true; santaVY = -7.0f; } return; }
+  if (scr == CUBE3D && y >= 280) { scr = HOME; draw(); return; }
   if (scr == MINECRAFT) {
     if (y >= 250 && y < 285) {
       if (x < 55) camYaw += 0.15f;
@@ -684,28 +508,6 @@ void gesture(int x0, int y0, int x, int y) {
     }
     return;
   }
-  if (scr == IR_REMOTE) {
-    if (y >= 70 && y <= 115) {
-      if (x < 120) irsend.sendNEC(0x20DF10EF, 32);
-      else irsend.sendNEC(0x20DF906F, 32);
-      return;
-    }
-    if (y >= 125 && y <= 170) {
-      if (x < 120) irsend.sendNEC(0x20DF40BF, 32);
-      else irsend.sendNEC(0x20DFC03F, 32);
-      return;
-    }
-    if (y >= 180 && y <= 225) {
-      if (x < 120) irsend.sendNEC(0x20DF00FF, 32);
-      else irsend.sendNEC(0x20DF807F, 32);
-      return;
-    }
-    return;
-  }
-  if (scr == EASTER && y >= 130 && y <= 200) {
-    santaScore = 0; santaY = 200; santaJump = false; cactusX = 240; santaRunning = true;
-    scr = SANTA; draw(); return;
-  }
 }
 void setup() {
   Serial.begin(115200);
@@ -714,12 +516,8 @@ void setup() {
   ledcSetup(0, 5000, 8); ledcAttachPin(21, 0); ledcWrite(0, bright);
   tspi.begin(25, 39, 32, 33); ts.begin(tspi);
   prefs.begin("cyd");
-  delay(500);
+  delay(300);
   if (digitalRead(0) == LOW || prefs.getBytes("cal", &cal, sizeof(cal)) != sizeof(cal)) calibrate();
-  initIcons();
-  irsend.begin();
-  irrecv.enableIRIn();
-  irReady = true;
   pinMode(BAT_PIN, INPUT);
   updateBattery();
   WiFi.mode(WIFI_STA);
@@ -728,29 +526,7 @@ void setup() {
 void loop() {
   static bool down = false;
   static int x0, y0, x1, y1;
-  static bool bootPrev = HIGH;
-
-  if (millis() - lastBat > 5000) {
-    lastBat = millis();
-    updateBattery();
-  }
-  bool bootNow = digitalRead(0);
-  if (bootPrev == HIGH && bootNow == LOW) {
-    screenOff();
-  }
-  bootPrev = bootNow;
-
-  if (!screenOn) {
-    if (ts.touched()) {
-      screenOn = true;
-      ledcWrite(0, bright);
-      scr = LOCK;
-      draw();
-    }
-    delay(10);
-    return;
-  }
-
+  if (millis() - lastBat > 5000) { lastBat = millis(); updateBattery(); }
   if (ts.touched()) {
     TS_Point p = ts.getPoint();
     int u = cal.sw ? p.y : p.x, v = cal.sw ? p.x : p.y;
@@ -758,33 +534,22 @@ void loop() {
     y1 = constrain(map(v, cal.v0, cal.v2, 20, 300), 0, 319);
     if (!down) { down = true; x0 = x1; y0 = y1; }
   } else if (down) {
-    down = false;
-    gesture(x0, y0, x1, y1);
-    delay(50);
+    down = false; gesture(x0, y0, x1, y1); delay(50);
   }
-
   if (scr == WATCH && swRun && millis() - swDraw > 100) { swDraw = millis(); drawWatchValue(); }
-  if (scr == SUBWAY && subwayRunning && millis() - swDraw > 40) {
-    swDraw = millis();
-    obstacleY += obstacleSpeed;
-    if (obstacleY > 320) { obstacleY = 40; currentLane = random(0, 3); subwayScore++; }
-    if (playerJump) {
-      playerVY -= 0.6f; playerY += playerVY;
-      if (playerY > 220) { playerY = 220; playerVY = 0; playerJump = false; }
+  if (scr == CUBE3D && millis() - cubeTimer > 60) { cubeTimer = millis(); cubeAngle += 0.08f; drawCube(); }
+  if (scr == FLAPPY && flappyRunning && millis() - flappyTimer > 40) {
+    flappyTimer = millis();
+    birdVY += 0.6f; birdY += birdVY;
+    pipeX -= 4;
+    if (pipeX < -30) { pipeX = 240; pipeGapY = random(30, 150); score++; }
+    if (birdY < 10) { birdY = 10; birdVY = 0; }
+    if (birdY > 290) { flappyRunning = false; scr = HOME; draw(); return; }
+    if (pipeX < 70 && pipeX > 30 && (birdY < pipeGapY || birdY > pipeGapY + pipeGapH)) {
+      flappyRunning = false; scr = HOME; draw(); return;
     }
-    drawSubway();
+    drawFlappy();
   }
-  if (scr == SANTA && santaRunning && millis() - santaTimer > 40) {
-    santaTimer = millis();
-    cactusX -= 4;
-    if (cactusX < 20) { cactusX = 240; santaScore++; }
-    if (santaJump) {
-      santaVY += 0.7f; santaY += santaVY;
-      if (santaY > 200) { santaY = 200; santaVY = 0; santaJump = false; }
-    }
-    drawSanta();
-  }
-  if (irrecv.decode(&irRes)) irrecv.resume();
-  if (!down && nowMin() != lastMin && scr != WATCH && scr != CALC && scr != SUBWAY && scr != SANTA) draw();
+  if (!down && nowMin() != lastMin && scr != WATCH && scr != CALC && scr != FLAPPY && scr != CUBE3D) draw();
   delay(10);
 }
