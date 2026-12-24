@@ -412,7 +412,8 @@ String patMsg = "";
 void patCenter(int k, int& x, int& y) { x = 60 + 60 * (k % 3); y = 120 + 60 * (k / 3); }
 void drawPatDots(uint16_t col) {
   wallpaperRegion(90, 290);
-  for (int i = 1; i < patN  int x0, y0, x1, y1; patCenter(patSeq[i - 1], x0, y0); patCenter(patSeq[i], x1, y1);
+  for (int i = 1; i < patN; i++) {
+    int x0, y0, x1, y1; patCenter(patSeq[i - 1], x0, y0); patCenter(patSeq[i], x1, y1);
     thickLine(x0, y0, x1, y1, col);
   }
   for (int k = 0; k < 9; k++) {
@@ -839,7 +840,7 @@ void mcGen() {
     for (int dy = 3; dy <= 5; dy++) for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) {
       int ad = abs(dx) + abs(dz);
       if (dy == 5 && ad > 1) continue; if (dy < 5 && ad > 3) continue;
-      if (!world[x + dx][h + dy][z + dz]) world[x + dx][h + dy][z       if (!world[x + dx][h + dy][z + dz]) world[x + dx][h + dy][z + dz] = 5;
+      if (!world[x + dx][h + dy][z + dz]) world[x + dx][h + dy][z + dz] = 5;
     }
   }
   int h = 0; while (h < WY - 1 && world[16][h][16]) h++;
@@ -1223,7 +1224,7 @@ void saveLock(int type, const String& code) {
   lockMode = 0; scr = S_PASSCODE; drawPasscode(); toast(type ? "Passcode set" : "Passcode off");
 }
 void pinDone() {
-  if (lockM  if (lockMode == 0) {
+  if (lockMode == 0) {
     if (hashStr(String("P") + pinBuf) == lockHash) { pinBuf = ""; slideUnlock(); } else shakeDots();
   } else if (lockMode == 1) { pinFirst = pinBuf; pinBuf = ""; lockMode = 2; drawPin(); }
   else {
