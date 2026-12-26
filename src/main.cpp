@@ -1648,7 +1648,7 @@ int playAvi(const String& name) {
   uint8_t hdr[12];
   if (!err.length() && (f.read(hdr, 12) != 12 || memcmp(hdr, "RIFF", 4) != 0 || memcmp(hdr + 8, "AVI ", 4) != 0)) err = "Not an AVI file";
   if (!err.length()) {
-    tft.setRotation(1); tft.fillScreen(cBlack);
+    bool started = false; int vw = 320, vh = 240;
     TJpgDec.setJpgScale(1); TJpgDec.setSwapBytes(true); TJpgDec.setCallback(tjOut);
     uint32_t usPer = 66666, next = millis(); bool quit = false;
     while (!quit && f.available()) {
@@ -1659,7 +1659,7 @@ int playAvi(const String& name) {
         if (!memcmp(lt, "movi", 4)) continue;
         uint32_t end = (uint32_t)f.position() + sz - 4;
         if (!memcmp(lt, "hdrl", 4)) {
-          char a[4]; if (f.read((uint8_t*)a, 4) == 4) { rd32(f); if (!memcmp(a, "avih", 4)) { uint32_t us = rd32(f); if (us > 5000 && us < 500000) usPer = us; } }
+          char a[4]; if (f.read((uint8_t*)a, 4) == 4) { rd32(f); if (!memcmp(a, "avih", 4)) { uint32_t us = rd32(f); if (us > 5000 && us < 500000) usPer = us; for (int k = 0; k < 7; k++) rd32(f); uint32_t w = rd32(f), h = rd32(f); if (w > 0 && w < 2000 && h > 0 && h < 2000) { vw = (int)w; vh = (int)h; } } }
         }
         f.seek(end); continue;
       }
@@ -1668,6 +1668,7 @@ int playAvi(const String& name) {
       if (id[2] == 'd' && id[3] == 'c' && sz > 0 && sz <= 40960) {
         if (f.read(buf, sz) != (int)sz) break;
         if (sz & 1) f.seek((uint32_t)f.position() + 1);
+        if (!started) { tft.setRotation(vh > vw ? 0 : 1); tft.fillScreen(cBlack); started = true; next = millis(); }
         while (millis() < next && !quit) { if (digitalRead(0) == LOW) quit = true; delay(1); }
         if (millis() > next + 250) next = millis();
         TJpgDec.drawJpg(0, 0, buf, sz); frames++;
