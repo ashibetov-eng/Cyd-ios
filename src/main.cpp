@@ -8,6 +8,8 @@
 #include <time.h>
 #include <math.h>
 #include <vector>
+#include <SD.h>
+#include <Update.h>
 
 // Russian font 8x16 (compressed)
 static const char RUF_B64[] =
@@ -86,11 +88,11 @@ static const uint16_t cBlue = rgb(10, 132, 255), cGreen = rgb(48, 209, 88), cRed
 // ---------------------------------------------------------------- ids
 enum Screen {
   S_BOOT, S_LOCK, S_PIN, S_PAT, S_HOME, S_CALC, S_CLOCK, S_SETT, S_WIFI, S_KB, S_PASSCODE,
-  S_STORE, S_PAINT, S_CUBE, S_MC, S_HELP, S_HRES, S_HTHEORY, S_FLAPPY, S_MAGISK, S_DUMMY, S_DRAWER, S_RECOVERY
+  S_STORE, S_PAINT, S_CUBE, S_MC, S_HELP, S_HRES, S_HTHEORY, S_FLAPPY, S_MAGISK, S_MGMOD, S_MGSU, S_MGCUST, S_FILES, S_DUMMY, S_DRAWER, S_TWRP, S_TWFW, S_RECOVERY
 };
 Screen scr = S_BOOT;
 
-enum { A_CALC = 1, A_CLOCK, A_SETT, A_STORE, A_MC, A_CUBE, A_PAINT, A_HELP, A_FLAPPY, A_MAGISK, A_CAM, A_NOTES, A_WEATHER, A_MUSIC };
+enum { A_CALC = 1, A_CLOCK, A_SETT, A_STORE, A_MC, A_CUBE, A_PAINT, A_HELP, A_FLAPPY, A_MAGISK, A_CAM, A_NOTES, A_WEATHER, A_MUSIC, A_FILES };
 enum {
   B_BACK = 19,
   CK = 20,
@@ -107,6 +109,8 @@ enum {
   SH_WIFI = 290, SH_LOCK, SH_HOME, SH_SLIDER, R_REBOOT = 300, R_CAL, R_PASS, R_RESET, R_MAGISK,
   HQ_WIFI = 330, HQ_LOCK, HQ_SLEEP, HQ_LIGHT, HQ_SEARCH, DR_SEARCH, MG_MOD = 340
 };
+enum { MG_INS = 360, MG_GO = 370, SU_T = 375, CU_WP = 380, CU_CC = 384, LK_FP = 388, R_TWRP = 389,
+       FM_ITEM = 400, FM_UP = 410, FM_DN, TW_FW = 420, TW_PRO, TW_WIPE, TW_REBOOT, TF_ITEM = 430 };
 
 // ---------------------------------------------------------------- state
 struct Cal { int sw, u0, u1, v0, v2; } cal;
@@ -124,6 +128,7 @@ String wSsid = "", wPass = "";
 bool shade = false, resetArmed = false; int pinLen = 4; String pwFirst = "";
 bool magisk = false, asleep = false, btnWas = false; uint8_t mods = 0; int dummyApp = A_CAM, patGrid = 3, fbBest = 0;
 String drFilter = ""; int drRow = 0;
+bool pro = false, twrp = false; uint8_t minst = 0, suMask = 0, wpv = 0, lcol = 0;
 const int SH_H = 200;
 void calibrate();
 void drawScreen();
@@ -224,7 +229,17 @@ void txt(const char* s, int x, int y, int f, uint16_t fg, uint8_t datum = MC_DAT
 void thickLine(int x0, int y0, int x1, int y1, uint16_t c) {
   for (int d = -1; d <= 1; d++) { tft.drawLine(x0 + d, y0, x1 + d, y1, c); tft.drawLine(x0, y0 + d, x1, y1 + d, c); }
 }
-uint16_t wpCol(int y) { return rgb(40 + y * 150 / 320, 40 + y * 40 / 320, 150 - y * 40 / 320); }
+uint16_t wpCol(int y) {
+  int v = (mods & 16) ? wpv : 0;
+  if (v == 1) return rgb(255 - y * 135 / 320, 110 - y * 70 / 320, 60 + y * 50 / 320);
+  if (v == 2) return rgb(20 - y * 10 / 320, 120 - y * 70 / 320, 100 - y * 40 / 320);
+  if (v == 3) return rgb(10 + y * 30 / 320, 10 + y * 10 / 320, 30 + y * 40 / 320);
+  return rgb(40 + y * 150 / 320, 40 + y * 40 / 320, 150 - y * 40 / 320);
+}
+uint16_t lockClockCol() {
+  if (!(mods & 16)) return 0xFFFF;
+  switch (lcol) { case 1: return rgb(255, 214, 10); case 2: return rgb(90, 220, 250); case 3: return rgb(255, 120, 190); default: return 0xFFFF; }
+}
 void wallpaperRegion(int y0, int y1, int dy = 0) {
   for (int y = y0; y < y1; y += 4) tft.fillRect(0, y + dy, 240, 4, wpCol(y));
 }
@@ -274,8 +289,8 @@ void toast(const String& m) {
 const char* appName(int a) {
   switch (a) { case A_CALC: return "Calculator"; case A_CLOCK: return "Stopwatch"; case A_SETT: return "Settings";
     case A_STORE: return "App Store"; case A_MC: return "Minecraft"; case A_CUBE: return "3D Cube";
-    case A_PAINT: return "Paint"; case A_FLAPPY: return "Flappy"; case A_MAGISK: return "Magisk";
-    case A_CAM: return "Camera"; case A_NOTES: return "Notes"; case A_WEATHER: return "Weather"; case A_MUSIC: return "Music";
+    case A_PAINT: return "Paint"; case A_FLAPPY: return "Flappy"; case A_MAGISK: return pro ? "Magisk Pro" : "Magisk";
+    case A_CAM: return "Camera"; case A_NOTES: return "Notes"; case A_WEATHER: return "Weather"; case A_MUSIC: return "Music"; case A_FILES: return "Files";
     default: return "Helper"; }
 }
 uint16_t appCol(int a) {
@@ -283,7 +298,7 @@ uint16_t appCol(int a) {
     case A_STORE: return cBlue; case A_MC: return rgb(110, 180, 235); case A_CUBE: return cPurple;
     case A_PAINT: return rgb(245, 245, 247); case A_FLAPPY: return rgb(112, 197, 206); case A_MAGISK: return rgb(0, 137, 123);
     case A_CAM: return rgb(110, 110, 118); case A_NOTES: return rgb(255, 204, 0); case A_WEATHER: return rgb(50, 130, 230);
-    case A_MUSIC: return rgb(255, 59, 92); default: return cGreen; }
+    case A_MUSIC: return rgb(255, 59, 92); case A_FILES: return rgb(255, 160, 0); default: return cGreen; }
 }
 void drawIcon(int a, int x, int y) {
   uint16_t bg = (mods & 1) ? rgb(20, 20, 22) : appCol(a);
@@ -331,6 +346,9 @@ void drawIcon(int a, int x, int y) {
       tft.fillCircle(x + 33, y + 19, 4, cGreen); tft.fillCircle(x + 14, y + 30, 4, cBlue);
       tft.fillCircle(x + 31, y + 32, 5, bg);
       break;
+    case A_FILES:
+      tft.fillRoundRect(x + 8, y + 17, 32, 22, 4, 0xFFFF); tft.fillRoundRect(x + 8, y + 12, 15, 8, 3, 0xFFFF);
+      break;
     case A_FLAPPY:
       tft.fillCircle(x + 22, y + 22, 11, rgb(255, 204, 0)); tft.fillCircle(x + 26, y + 19, 4, 0xFFFF); tft.fillCircle(x + 27, y + 19, 2, 0);
       tft.fillTriangle(x + 31, y + 23, x + 40, y + 26, x + 31, y + 30, cOrange); tft.fillRect(x + 4, y + 38, 8, 10, rgb(94, 190, 50));
@@ -372,9 +390,9 @@ bool appAvail(int a) {
 }
 bool inDock(int a) { for (int i = 0; i < 4; i++) if (dockApps[i] == a) return true; return false; }
 void buildHome() {
-  static const int base[14] = {A_CALC, A_CLOCK, A_SETT, A_STORE, A_MC, A_CUBE, A_PAINT, A_HELP, A_FLAPPY, A_MAGISK, A_CAM, A_NOTES, A_WEATHER, A_MUSIC};
+  static const int base[15] = {A_CALC, A_CLOCK, A_FILES, A_SETT, A_STORE, A_MC, A_CUBE, A_PAINT, A_HELP, A_FLAPPY, A_MAGISK, A_CAM, A_NOTES, A_WEATHER, A_MUSIC};
   nAll = 0; nHome = 0;
-  for (int i = 0; i < 14; i++) if (appAvail(base[i])) allApps[nAll++] = base[i];
+  for (int i = 0; i < 15; i++) if (appAvail(base[i])) allApps[nAll++] = base[i];
   for (int i = 0; i < nAll; i++) if (!inDock(allApps[i]) && nHome < 8) homeApps[nHome++] = allApps[i];
 }
 void iconPos(int idx, int& x, int& y) { x = 12 + 57 * (idx % 4); y = 108 + 66 * (idx / 4); }
@@ -416,10 +434,13 @@ void drawHome() {
 }
 void flashlight() {
   tft.fillScreen(0xFFFF); ledcWrite(0, 255);
+  pinMode(4, OUTPUT); pinMode(16, OUTPUT); pinMode(17, OUTPUT);
+  digitalWrite(4, LOW); digitalWrite(16, LOW); digitalWrite(17, LOW);
   while (ts.touched()) delay(20);
   delay(200);
   while (!ts.touched() && digitalRead(0) != LOW) delay(20);
   while (ts.touched()) delay(20);
+  digitalWrite(4, HIGH); digitalWrite(16, HIGH); digitalWrite(17, HIGH);
   ledcWrite(0, bright); drawScreen();
 }
 void zoomRect(int cx, int cy, float t, uint16_t col) {
@@ -444,14 +465,24 @@ uint32_t hashStr(const String& s) {
   for (unsigned i = 0; i < s.length(); i++) { h ^= (uint8_t)s[i]; h *= 16777619u; }
   return h;
 }
+void drawFp(int dy) {
+  for (int r = 6; r <= 22; r += 4) tft.drawCircle(120, 246 + dy, r, 0xFFFF);
+  tft.fillCircle(120, 246 + dy, 3, 0xFFFF);
+}
 void drawLockBody(int dy) {
   wallpaper(dy);
-  txt(hhmm().c_str(), 120, 92 + dy, 6, 0xFFFF);
-  { String d = dateStr(); if (d.length()) txt(d.c_str(), 120, 134 + dy, 2, 0xFFFF); }
+  uint16_t cc = lockClockCol(); int dateY = 134;
+  if (mods & 4) { ruCenter(hhmm().c_str(), 120, 96 + dy, cc, 4); dateY = 160; }
+  else txt(hhmm().c_str(), 120, 92 + dy, 6, cc);
+  { String d = dateStr(); if (d.length()) txt(d.c_str(), 120, dateY + dy, 2, 0xFFFF); }
+  if (mods & 8) drawFp(dy);
   tft.fillRoundRect(80, 308 + dy, 80, 4, 2, 0xFFFF);
 }
 void drawLockHint(int v) { txt("Swipe up to unlock", 120, 280, 2, rgb(v, v, v)); }
-void drawLock() { clearBtns(); drawLockBody(0); statusBar(); drawLockHint(230); }
+void drawLock() {
+  clearBtns(); drawLockBody(0); statusBar(); drawLockHint(230);
+  if (mods & 8) addBtn(90, 214, 60, 64, LK_FP, NULL, 0, 2, 0, 12, 1);
+}
 void slideUnlock() {
   for (int f = 1; f <= 7; f++) {
     int off = 320 * f / 7;
@@ -1290,27 +1321,169 @@ void fbDraw() {
 void drawFlappy() { clearBtns(); tft.fillScreen(cBlack); statusBar(); homeBar(); if (spr8) fbDraw(); }
 
 // ---------------------------------------------------------------- Magisk / dummy apps
-void drawMagisk() {
-  screenTitle("Magisk"); clearBtns();
-  txt("Installed  v1.0", 120, 66, 2, cGreen);
-  const char* nm[2] = {"Black icons", "No icon labels"};
-  const char* ds[2] = {"Dark monochrome icon style", "Hide app names"};
-  for (int i = 0; i < 2; i++) {
-    int y = 88 + 60 * i; bool on = (mods >> i) & 1;
-    tft.fillRoundRect(8, y, 224, 52, 10, cDark2);
-    txt(nm[i], 18, y + 18, 2, 0xFFFF, ML_DATUM); txt(ds[i], 18, y + 38, 1, cGray, ML_DATUM);
-    tft.fillRoundRect(178, y + 14, 44, 24, 12, on ? cGreen : cDark3);
-    tft.fillCircle(on ? 210 : 190, y + 26, 9, 0xFFFF);
-    addBtn(8, y, 224, 52, MG_MOD + i, NULL, 0, 2, 0, 10, 1);
-  }
-  txt("Modules apply right away.", 120, 226, 2, cGray);
-  txt("Install or remove Magisk in Recovery.", 120, 246, 1, cGray);
-}
 void drawDummy() {
   screenTitle(appName(dummyApp)); clearBtns();
   drawIcon(dummyApp, 96, 100);
   txt("Coming soon", 120, 180, 4, 0xFFFF);
   txt("This is a placeholder app.", 120, 214, 2, cGray);
+}
+
+// ---------------------------------------------------------------- SD card
+bool sdOn = false;
+bool sdBegin() { tspi.end(); SPI.begin(18, 19, 23, 5); sdOn = SD.begin(5, SPI, 20000000); return sdOn; }
+void sdEnd() { SD.end(); SPI.end(); tspi.begin(25, 39, 32, 33); ts.begin(tspi); sdOn = false; }
+String fmName[24]; bool fmDir[24]; uint32_t fmSize[24]; int fmN = 0, fmScroll = 0, twSel = -1; String fmPath = "/"; bool fmOk = true;
+bool fmLoad(bool binOnly) {
+  fmN = 0; fmScroll = 0; fmOk = sdBegin();
+  if (fmOk) {
+    String p = fmPath; if (p.length() > 1) p.remove(p.length() - 1);
+    File root = SD.open(p.c_str());
+    if (!root || !root.isDirectory()) fmOk = false;
+    else {
+      File f = root.openNextFile();
+      while (f && fmN < 24) {
+        String n = String(f.name()); bool d = f.isDirectory(); String l = n; l.toLowerCase();
+        if (n.length() && n[0] != '.' && (!binOnly || (!d && l.endsWith(".bin")))) { fmName[fmN] = n; fmDir[fmN] = d; fmSize[fmN] = f.size(); fmN++; }
+        f.close(); f = root.openNextFile();
+      }
+      root.close();
+    }
+  }
+  sdEnd(); return fmOk;
+}
+String fmtSize(uint32_t b) {
+  char s[16];
+  if (b < 1024) snprintf(s, sizeof(s), "%u B", (unsigned)b);
+  else if (b < 1048576) snprintf(s, sizeof(s), "%u KB", (unsigned)(b / 1024));
+  else snprintf(s, sizeof(s), "%.1f MB", b / 1048576.0);
+  return String(s);
+}
+void fmRows(int y0, uint16_t bg, int idBase, int sel) {
+  for (int i = 0; i < 6 && fmScroll + i < fmN; i++) {
+    int k = fmScroll + i, y = y0 + 34 * i;
+    tft.fillRoundRect(8, y, 224, 30, 8, k == sel ? cBlue : bg);
+    tft.fillRoundRect(16, y + 8, 16, 14, 3, fmDir[k] ? cOrange : cGray);
+    String n = fmName[k]; if (n.length() > 17) n = n.substring(0, 16) + "~";
+    txt(n.c_str(), 40, y + 15, 2, 0xFFFF, ML_DATUM);
+    if (!fmDir[k]) txt(fmtSize(fmSize[k]).c_str(), 226, y + 15, 1, cGray, MR_DATUM);
+    addBtn(8, y, 224, 30, idBase + i, NULL, 0, 2, 0, 8, 1);
+  }
+  drawBtn(150, 286, 38, 22, FM_UP, "^", cDark3, 2, 0xFFFF, 6);
+  drawBtn(194, 286, 38, 22, FM_DN, "v", cDark3, 2, 0xFFFF, 6);
+}
+void drawFiles() {
+  screenTitle("Files"); clearBtns(); backBtn();
+  String p = fmPath; if (p.length() > 26) p = String("...") + p.substring(p.length() - 23);
+  txt(p.c_str(), 120, 66, 2, cGray);
+  if (!fmOk) { txt("No SD card", 120, 150, 4, 0xFFFF); txt("FAT32, up to 32 GB", 120, 184, 2, cGray); return; }
+  if (!fmN) txt("Empty folder", 120, 150, 2, cGray);
+  fmRows(82, cDark2, FM_ITEM, -1);
+}
+
+// ---------------------------------------------------------------- Magisk
+const char* MN[5] = {"Black icons", "No icon labels", "Big lock clock", "Fake fingerprint", "Lock screen styles"};
+const char* MD[5] = {"Dark monochrome icons", "Hide app names", "Big clock on lock", "Lock scanner (decor)", "Wallpaper, clock color"};
+void drawMagisk() {
+  screenTitle(pro ? "Magisk Pro" : "Magisk"); clearBtns(); backBtn();
+  txt(pro ? "Installed  v2.0 Pro" : "Installed  v1.0", 120, 70, 2, cGreen);
+  card(92, "Modules", String(""), true); addBtn(8, 92, 224, 42, MG_GO, NULL, 0, 2, 0, 8, 1);
+  if (pro) { card(140, "Superuser", String(""), true); addBtn(8, 140, 224, 42, MG_GO + 1, NULL, 0, 2, 0, 8, 1); }
+  if (pro && (minst & 16)) { card(188, "Customize", String(""), true); addBtn(8, 188, 224, 42, MG_GO + 2, NULL, 0, 2, 0, 8, 1); }
+  txt(pro ? "Pro is installed from TWRP." : "Magisk Pro: install it from TWRP.", 120, 262, 1, cGray);
+}
+void drawMgMod() {
+  screenTitle("Modules"); clearBtns(); backBtn();
+  int n = pro ? 5 : 2;
+  for (int i = 0; i < n; i++) {
+    int y = 52 + 48 * i; bool inst = (minst >> i) & 1, on = (mods >> i) & 1;
+    tft.fillRoundRect(8, y, 224, 44, 10, cDark2);
+    txt(MN[i], 16, y + 14, 2, 0xFFFF, ML_DATUM); txt(MD[i], 16, y + 32, 1, cGray, ML_DATUM);
+    if (!inst) drawBtn(168, y + 8, 56, 28, MG_INS + i, "Install", cBlue, 2, 0xFFFF, 14);
+    else {
+      tft.fillRoundRect(178, y + 10, 44, 24, 12, on ? cGreen : cDark3); tft.fillCircle(on ? 210 : 190, y + 22, 9, 0xFFFF);
+      addBtn(150, y, 82, 44, MG_MOD + i, NULL, 0, 2, 0, 10, 1);
+    }
+  }
+}
+void modInstall(int i) {
+  int y = 52 + 48 * i;
+  for (int p = 0; p <= 100; p += 8) {
+    tft.fillRoundRect(168, y + 8, 56, 28, 14, cDark3);
+    int w = 56 * p / 100; if (w > 8) tft.fillRoundRect(168, y + 8, w, 28, 14, cBlue);
+    delay(25);
+  }
+  minst |= (1 << i); prefs.putUChar("minst", minst); drawMgMod();
+}
+const char* SUN[4] = {"Settings", "Paint", "Helper", "Minecraft"};
+void drawMgSu() {
+  screenTitle("Superuser"); clearBtns(); backBtn();
+  txt("Demo list of root requests", 120, 66, 2, cGray);
+  for (int i = 0; i < 4; i++) {
+    int y = 84 + 46 * i; bool on = (suMask >> i) & 1;
+    tft.fillRoundRect(8, y, 224, 40, 10, cDark2); txt(SUN[i], 18, y + 20, 2, 0xFFFF, ML_DATUM);
+    tft.fillRoundRect(178, y + 8, 44, 24, 12, on ? cGreen : cDark3); tft.fillCircle(on ? 210 : 190, y + 20, 9, 0xFFFF);
+    addBtn(150, y, 82, 40, SU_T + i, NULL, 0, 2, 0, 10, 1);
+  }
+}
+void drawMgCust() {
+  screenTitle("Customize"); clearBtns(); backBtn();
+  const char* wn[4] = {"Aurora", "Sunset", "Forest", "Night"}; const char* cn[4] = {"White", "Yellow", "Cyan", "Pink"};
+  tft.fillRoundRect(8, 60, 224, 44, 10, cDark2); txt("Wallpaper", 16, 82, 2, 0xFFFF, ML_DATUM);
+  drawBtn(108, 68, 30, 28, CU_WP, "<", cDark3, 2, 0xFFFF, 8); txt(wn[wpv], 160, 82, 2, cGray); drawBtn(198, 68, 28, 28, CU_WP + 1, ">", cDark3, 2, 0xFFFF, 8);
+  tft.fillRoundRect(8, 110, 224, 44, 10, cDark2); txt("Clock color", 16, 132, 2, 0xFFFF, ML_DATUM);
+  drawBtn(108, 118, 30, 28, CU_CC, "<", cDark3, 2, 0xFFFF, 8); txt(cn[lcol], 160, 132, 2, cGray); drawBtn(198, 118, 28, 28, CU_CC + 1, ">", cDark3, 2, 0xFFFF, 8);
+  for (int k = 0; k < 20; k++) tft.fillRect(8, 164 + 4 * k, 224, 4, wpCol(k * 16));
+  txt(hhmm().c_str(), 120, 204, 4, lockClockCol());
+  if (!(mods & 16)) txt("Turn the module on in Modules", 120, 262, 2, cGray);
+}
+
+// ---------------------------------------------------------------- TWRP
+void drawTwrp() {
+  clearBtns(); tft.fillScreen(rgb(10, 20, 30));
+  txt("TWRP", 120, 30, 4, rgb(0, 200, 200)); ruCenter("Пчелкафон", 120, 58, cGray, 1);
+  drawBtn(20, 80, 200, 36, TW_FW, "Install firmware (SD)", cDark3, 2, 0xFFFF, 12);
+  drawBtn(20, 122, 200, 36, TW_PRO, pro ? "Remove Magisk Pro" : "Install Magisk Pro", cGreen, 2, 0xFFFF, 12);
+  drawBtn(20, 164, 200, 36, TW_WIPE, "Wipe modules", cDark3, 2, 0xFFFF, 12);
+  drawBtn(20, 206, 200, 36, TW_REBOOT, "Reboot system", cBlue, 2, 0xFFFF, 12);
+  txt("Hold BOOT twice at the logo to open", 120, 270, 1, cGray);
+}
+void drawTwfw() {
+  clearBtns(); tft.fillScreen(rgb(10, 20, 30));
+  txt("Install firmware", 120, 30, 4, rgb(0, 200, 200)); backBtn();
+  if (!fmOk) { txt("No SD card", 120, 150, 4, 0xFFFF); txt("FAT32, up to 32 GB", 120, 184, 2, cGray); return; }
+  if (!fmN) { txt("No .bin files in the", 120, 140, 2, cGray); txt("root folder of the SD card", 120, 162, 2, cGray); return; }
+  fmRows(60, cDark2, TF_ITEM, twSel);
+  if (twSel >= 0) txt("Tap again to install", 120, 274, 2, cOrange);
+}
+void twInstall(const String& name) {
+  tft.fillScreen(rgb(10, 20, 30)); txt("Installing", 120, 90, 4, 0xFFFF); txt(name.c_str(), 120, 126, 2, cGray);
+  tft.drawRoundRect(30, 160, 180, 14, 6, 0xFFFF);
+  String err = ""; bool done = false;
+  if (!sdBegin()) err = "SD card error";
+  else {
+    File f = SD.open((String("/") + name).c_str());
+    if (!f) err = "Cannot open file";
+    else {
+      size_t sz = f.size();
+      if (!Update.begin(sz)) err = "File too big for slot";
+      else {
+        uint8_t* buf = (uint8_t*)malloc(2048); size_t dn = 0; int last = -1;
+        if (!buf) err = "Not enough memory";
+        while (!err.length() && f.available()) {
+          int n = f.read(buf, 2048);
+          if (n <= 0 || Update.write(buf, n) != (size_t)n) { err = "Write failed"; break; }
+          dn += n; int pc = (int)(dn * 100 / sz);
+          if (pc != last) { last = pc; tft.fillRoundRect(32, 162, 176 * pc / 100, 10, 4, cGreen); }
+        }
+        if (buf) free(buf);
+        if (!err.length()) { if (Update.end(true)) done = true; else err = "Image is not valid"; } else Update.abort();
+      }
+      f.close();
+    }
+  }
+  sdEnd();
+  if (done) { txt("Done. Rebooting...", 120, 214, 2, cGreen); delay(1500); ESP.restart(); }
+  else { txt(err.c_str(), 120, 214, 2, cRed); delay(2200); drawTwfw(); }
 }
 
 // ---------------------------------------------------------------- app drawer
@@ -1361,24 +1534,32 @@ void closeDrawer() {
 // ---------------------------------------------------------------- recovery
 void drawRecovery() {
   clearBtns(); tft.fillScreen(cBlack);
-  txt("Recovery", 120, 30, 4, cRed);
-  ruCenter("Пчелкафон", 120, 58, cGray, 1);
-  drawBtn(20, 80, 200, 38, R_REBOOT, "Reboot system", cBlue, 2, 0xFFFF, 12);
-  drawBtn(20, 124, 200, 38, R_CAL, "Recalibrate touch", cDark3, 2, 0xFFFF, 12);
-  drawBtn(20, 168, 200, 38, R_PASS, "Remove passcode", cDark3, 2, 0xFFFF, 12);
-  drawBtn(20, 212, 200, 38, R_MAGISK, magisk ? "Uninstall Magisk" : "Install Magisk", cGreen, 2, 0xFFFF, 12);
-  drawBtn(20, 256, 200, 38, R_RESET, resetArmed ? "Tap again to confirm" : "Factory reset", resetArmed ? cRed : rgb(120, 40, 40), 2, 0xFFFF, 12);
+  txt("Recovery", 120, 28, 4, cRed);
+  ruCenter("Пчелкафон", 120, 54, cGray, 1);
+  drawBtn(20, 72, 200, 32, R_REBOOT, "Reboot system", cBlue, 2, 0xFFFF, 12);
+  drawBtn(20, 108, 200, 32, R_CAL, "Recalibrate touch", cDark3, 2, 0xFFFF, 12);
+  drawBtn(20, 144, 200, 32, R_PASS, "Remove passcode", cDark3, 2, 0xFFFF, 12);
+  drawBtn(20, 180, 200, 32, R_MAGISK, magisk ? "Uninstall Magisk" : "Install Magisk", cGreen, 2, 0xFFFF, 12);
+  drawBtn(20, 216, 200, 32, R_TWRP, twrp ? "Remove TWRP" : "Install TWRP", rgb(0, 130, 130), 2, 0xFFFF, 12);
+  drawBtn(20, 252, 200, 32, R_RESET, resetArmed ? "Tap again to confirm" : "Factory reset", resetArmed ? cRed : rgb(120, 40, 40), 2, 0xFFFF, 12);
 }
 void hexa(int cx, int cy, int r, uint16_t col) {
   int vx[6], vy[6];
   for (int k = 0; k < 6; k++) { float a = k * 1.0471976f + 0.5235988f; vx[k] = cx + (int)(r * cosf(a)); vy[k] = cy + (int)(r * sinf(a)); }
   for (int k = 0; k < 6; k++) tft.fillTriangle(cx, cy, vx[k], vy[k], vx[(k + 1) % 6], vy[(k + 1) % 6], col);
 }
-bool bootAnim() {
-  bool held = false;
+int bootAnim() {
+  int presses = 0; bool prev = false;
   tft.fillScreen(cBlack);
   const int R = 17, cx = 120, cy = 100; const float D = R * 1.732f;
-  txt("Hold BOOT now for recovery", 120, 305, 1, cDark3);
+  txt("BOOT: recovery    BOOT x2: TWRP", 120, 305, 1, cDark3);
+  auto poll = [&](int ms) {
+    for (int t = 0; t < ms; t += 15) {
+      bool low = digitalRead(0) == LOW;
+      if (low && !prev) presses++;
+      prev = low; delay(15);
+    }
+  };
   for (int f = 0; f <= 16; f++) {
     for (int k = 0; k < 7; k++) {
       float sc = (f - k * 1.6f) / 4.0f; if (sc <= 0) continue; if (sc > 1) sc = 1;
@@ -1386,13 +1567,12 @@ bool bootAnim() {
       if (k > 0) { float a = (k - 1) * 1.0471976f; hx = cx + (int)(D * cosf(a)); hy = cy + (int)(D * sinf(a)); }
       hexa(hx, hy, (int)(R * 0.92f * sc), k == 0 ? cOrange : rgb(255, 204 - k * 6, 0));
     }
-    if (f > 3 && digitalRead(0) == LOW) held = true;
-    delay(45);
+    poll(45);
   }
-  for (int v = 40; v <= 255; v += 43) { ruCenter("Пчелкафон", 120, 190, rgb(v, v, v), 2); delay(60); if (digitalRead(0) == LOW) held = true; }
-  delay(250);
-  if (digitalRead(0) == LOW) held = true;
-  return held;
+  for (int v = 40; v <= 255; v += 43) { ruCenter("Пчелкафон", 120, 190, rgb(v, v, v), 2); poll(60); }
+  poll(250);
+  if (presses >= 2) return 2;
+  return (presses == 1) ? 1 : 0;
 }
 
 // ---------------------------------------------------------------- screens
@@ -1417,6 +1597,12 @@ void drawScreen() {
     case S_HTHEORY: drawTheory(); break;
     case S_FLAPPY: drawFlappy(); break;
     case S_MAGISK: drawMagisk(); break;
+    case S_MGMOD: drawMgMod(); break;
+    case S_MGSU: drawMgSu(); break;
+    case S_MGCUST: drawMgCust(); break;
+    case S_FILES: drawFiles(); break;
+    case S_TWRP: drawTwrp(); break;
+    case S_TWFW: drawTwfw(); break;
     case S_DUMMY: drawDummy(); break;
     case S_DRAWER: buildDrawerList(); drawerBody(0, true); break;
     case S_RECOVERY: drawRecovery(); break;
@@ -1441,6 +1627,7 @@ void launch(int app, int cx, int cy) {
     case A_PAINT: scr = S_PAINT; break;
     case A_HELP: scr = S_HELP; break;
     case A_MAGISK: scr = S_MAGISK; break;
+    case A_FILES: scr = S_FILES; fmPath = "/"; fmLoad(false); break;
     case A_FLAPPY:
       spr.setColorDepth(8); spr8 = spr.createSprite(240, 270) != NULL; fbReset(); scr = S_FLAPPY; break;
     case A_CAM: case A_NOTES: case A_WEATHER: case A_MUSIC: dummyApp = app; scr = S_DUMMY; break;
@@ -1455,16 +1642,24 @@ void launch(int app, int cx, int cy) {
 }
 void goSleep() {
   freeSprite(); shade = false; asleep = true; curApp = 0; lockMode = 0; pinBuf = ""; patN = 0;
-  if (scr != S_RECOVERY) scr = S_LOCK;
+  if (scr != S_RECOVERY && scr != S_TWRP) scr = S_LOCK;
   ledcWrite(0, 0);
 }
 void wake() {
   asleep = false; ledcWrite(0, bright);
-  if (scr == S_RECOVERY) drawRecovery(); else { scr = S_LOCK; drawLock(); }
+  if (scr == S_TWRP) drawTwrp(); else if (scr == S_RECOVERY) drawRecovery(); else { scr = S_LOCK; drawLock(); }
 }
 void goBack() {
   switch (scr) {
     case S_DRAWER: closeDrawer(); break;
+    case S_MGMOD: case S_MGSU: case S_MGCUST: scr = S_MAGISK; drawScreen(); break;
+    case S_TWFW: scr = S_TWRP; drawScreen(); break;
+    case S_FILES:
+      if (fmPath.length() > 1) {
+        String p = fmPath; p.remove(p.length() - 1); int k = p.lastIndexOf('/'); fmPath = p.substring(0, k + 1);
+        fmLoad(false); drawFiles();
+      } else goHome();
+      break;
     case S_WIFI: case S_PASSCODE: scr = S_SETT; drawScreen(); break;
     case S_KB:
       kbBuf = "";
@@ -1505,7 +1700,7 @@ void shadeBody(int dy, bool reg) {
   if (reg) addBtn(8, 126, 224, 48, SH_SLIDER, NULL, 0, 2, 0, 12, 1);
   tft.fillRoundRect(100, 186 + dy, 40, 5, 2, cGray);
 }
-bool shadeAllowed() { return scr != S_BOOT && scr != S_PIN && scr != S_PAT && scr != S_KB && scr != S_RECOVERY; }
+bool shadeAllowed() { return scr != S_BOOT && scr != S_PIN && scr != S_PAT && scr != S_KB && scr != S_RECOVERY && scr != S_TWRP && scr != S_TWFW; }
 void openShade() {
   shade = true;
   for (int f = 1; f <= 6; f++) {
@@ -1563,11 +1758,22 @@ void patDone2() {
     else { patMsg = "Did not match"; drawPatMsg(); drawPatDots(cRed); delay(450); patN = 0; lockMode = 1; patMsg = ""; drawPat(); }
   }
 }
+void startUnlock() {
+  lockMode = 0;
+  if (lockType == 0) slideUnlock();
+  else if (lockType == 1 || lockType == 3) { pinLen = lockType == 3 ? 6 : 4; pinBuf = ""; scr = S_PIN; drawPin(); }
+  else if (lockType == 2 || lockType == 5) { patGrid = lockType == 5 ? 4 : 3; patN = 0; patMsg = ""; scr = S_PAT; drawPat(); }
+  else kbOpen(2);
+}
+void fpScan() {
+  for (int r = 6; r <= 22; r += 2) { tft.drawCircle(120, 246, r, cGreen); delay(30); }
+  delay(150); startUnlock();
+}
 void onBtn(int id) {
   if (shade) { shadeAct(id); return; }
   if (id == B_BACK) { goBack(); return; }
   if (scr == S_HOME) {
-    if (id >= A_CALC && id <= A_MUSIC) { int cx, cy; iconCenter(id, cx, cy); launch(id, cx, cy); }
+    if (id >= A_CALC && id <= A_FILES) { int cx, cy; iconCenter(id, cx, cy); launch(id, cx, cy); }
     else if (id == HQ_WIFI) { toggleWifi(); drawHome(); }
     else if (id == HQ_LOCK) { curApp = 0; scr = S_LOCK; drawLock(); }
     else if (id == HQ_SLEEP) goSleep();
@@ -1677,20 +1883,59 @@ void onBtn(int id) {
       break;
     case S_DRAWER:
       if (id == DR_SEARCH) { kbOpen(5); kbBuf = drFilter; drawKbField(); }
-      else if (id >= A_CALC && id <= A_MUSIC) {
+      else if (id >= A_CALC && id <= A_FILES) {
         int cx = 120, cy = 160;
         for (int i = 0; i < nb; i++) if (btns[i].id == id) { cx = btns[i].x + 27; cy = btns[i].y + 27; break; }
         launch(id, cx, cy);
       }
       break;
+    case S_LOCK:
+      if (id == LK_FP) fpScan();
+      break;
     case S_MAGISK:
-      if (id >= MG_MOD && id < MG_MOD + 2) { mods ^= (1 << (id - MG_MOD)); prefs.putUChar("mod", mods); drawMagisk(); }
+      if (id >= MG_GO && id < MG_GO + 3) { scr = id == MG_GO ? S_MGMOD : id == MG_GO + 1 ? S_MGSU : S_MGCUST; drawScreen(); }
+      break;
+    case S_MGMOD:
+      if (id >= MG_INS && id < MG_INS + 5) modInstall(id - MG_INS);
+      else if (id >= MG_MOD && id < MG_MOD + 5) { mods ^= (1 << (id - MG_MOD)); prefs.putUChar("mod", mods); drawMgMod(); }
+      break;
+    case S_MGSU:
+      if (id >= SU_T && id < SU_T + 4) { suMask ^= (1 << (id - SU_T)); prefs.putUChar("su", suMask); drawMgSu(); }
+      break;
+    case S_MGCUST:
+      if (id == CU_WP) wpv = (wpv + 3) % 4; else if (id == CU_WP + 1) wpv = (wpv + 1) % 4;
+      else if (id == CU_CC) lcol = (lcol + 3) % 4; else if (id == CU_CC + 1) lcol = (lcol + 1) % 4;
+      prefs.putUChar("wpv", wpv); prefs.putUChar("lcol", lcol); drawMgCust();
+      break;
+    case S_FILES:
+      if (id >= FM_ITEM && id < FM_ITEM + 6) {
+        int k = fmScroll + id - FM_ITEM;
+        if (k < fmN && fmDir[k]) { fmPath += fmName[k] + "/"; fmLoad(false); drawFiles(); }
+      } else if (id == FM_UP) { if (fmScroll > 0) { fmScroll -= 3; if (fmScroll < 0) fmScroll = 0; drawFiles(); } }
+      else if (id == FM_DN) { if (fmScroll + 6 < fmN) { fmScroll += 3; drawFiles(); } }
+      break;
+    case S_TWRP:
+      if (id == TW_FW) { twSel = -1; fmPath = "/"; fmLoad(true); scr = S_TWFW; drawTwfw(); }
+      else if (id == TW_PRO) {
+        pro = !pro; if (pro) magisk = true; else { mods &= 3; minst &= 3; }
+        prefs.putUChar("pro", pro); prefs.putUChar("mg", magisk); prefs.putUChar("mod", mods); prefs.putUChar("minst", minst); drawTwrp();
+      }
+      else if (id == TW_WIPE) { mods = 0; minst = 0; prefs.putUChar("mod", 0); prefs.putUChar("minst", 0); drawTwrp(); }
+      else if (id == TW_REBOOT) ESP.restart();
+      break;
+    case S_TWFW:
+      if (id >= TF_ITEM && id < TF_ITEM + 6) {
+        int k = fmScroll + id - TF_ITEM;
+        if (k < fmN) { if (twSel == k) twInstall(fmName[k]); else { twSel = k; drawTwfw(); } }
+      } else if (id == FM_UP) { if (fmScroll > 0) { fmScroll -= 3; if (fmScroll < 0) fmScroll = 0; drawTwfw(); } }
+      else if (id == FM_DN) { if (fmScroll + 6 < fmN) { fmScroll += 3; drawTwfw(); } }
       break;
     case S_RECOVERY:
       if (id == R_REBOOT) ESP.restart();
       else if (id == R_CAL) { calibrate(); drawRecovery(); }
       else if (id == R_PASS) { lockType = 0; lockHash = 0; prefs.putUChar("lt", 0); prefs.putUInt("lh", 0); toast("Passcode removed"); }
-      else if (id == R_MAGISK) { magisk = !magisk; if (!magisk) mods = 0; prefs.putUChar("mg", magisk); prefs.putUChar("mod", mods); drawRecovery(); }
+      else if (id == R_MAGISK) { magisk = !magisk; if (!magisk) { mods = 0; minst = 0; pro = false; } prefs.putUChar("mg", magisk); prefs.putUChar("mod", mods); prefs.putUChar("minst", minst); prefs.putUChar("pro", pro); drawRecovery(); }
+      else if (id == R_TWRP) { twrp = !twrp; prefs.putUChar("twrp", twrp); drawRecovery(); }
       else if (id == R_RESET) { if (resetArmed) { prefs.clear(); ESP.restart(); } else { resetArmed = true; drawRecovery(); } }
       break;
     case S_HRES:
@@ -1768,11 +2013,7 @@ void onUp(int x, int y) {
   }
   if (scr == S_PAT && patN) { patDone2(); return; }
   if (scr == S_LOCK && sy - y > 50) {
-    lockMode = 0;
-    if (lockType == 0) slideUnlock();
-    else if (lockType == 1 || lockType == 3) { pinLen = lockType == 3 ? 6 : 4; pinBuf = ""; scr = S_PIN; drawPin(); }
-    else if (lockType == 2 || lockType == 5) { patGrid = lockType == 5 ? 4 : 3; patN = 0; patMsg = ""; scr = S_PAT; drawPat(); }
-    else kbOpen(2);
+    startUnlock();
     return;
   }
   if (isAppScreen(scr) && sy >= 292 && sy - y >= 25) { goHome(); return; }
@@ -1801,7 +2042,7 @@ void tick() {
   scanPoll(); connectPoll(); ntpPoll();
   if (toastUntil && millis() > toastUntil) {
     toastUntil = 0;
-    if (!shade && (scr == S_WIFI || scr == S_PASSCODE || scr == S_SETT || scr == S_STORE || scr == S_RECOVERY)) drawScreen();
+    if (!shade && (scr == S_WIFI || scr == S_PASSCODE || scr == S_SETT || scr == S_STORE || scr == S_RECOVERY || scr == S_TWRP)) drawScreen();
   }
   if (shade) return;
   uint32_t now = millis();
@@ -1839,15 +2080,19 @@ void setup() {
   installed = prefs.getUChar("inst", 0); lockType = prefs.getUChar("lt", 0); lockHash = prefs.getUInt("lh", 0);
   tzH = prefs.getChar("tz", 3); bright = prefs.getUChar("br", 200);
   magisk = prefs.getUChar("mg", 0); mods = prefs.getUChar("mod", 0); fbBest = prefs.getInt("fb", 0);
+  pro = prefs.getUChar("pro", 0); twrp = prefs.getUChar("twrp", 0); minst = prefs.getUChar("minst", mods); mods &= minst;
+  suMask = prefs.getUChar("su", 0); wpv = prefs.getUChar("wpv", 0); lcol = prefs.getUChar("lcol", 0);
   wSsid = prefs.getString("ws", ""); wPass = prefs.getString("wp", "");
   ledcWrite(0, bright);
   tspi.begin(25, 39, 32, 33); ts.begin(tspi);
   ruInit();
-  bool rec = bootAnim();
+  int rec = bootAnim();
   if (!calOk) calibrate();
   WiFi.mode(WIFI_STA);
   if (wSsid.length()) { if (wPass.length()) WiFi.begin(wSsid.c_str(), wPass.c_str()); else WiFi.begin(wSsid.c_str()); }
-  if (rec) { scr = S_RECOVERY; drawRecovery(); } else { scr = S_LOCK; drawLock(); }
+  if (rec == 2 && twrp) { scr = S_TWRP; drawTwrp(); }
+  else if (rec >= 1) { scr = S_RECOVERY; drawRecovery(); }
+  else { scr = S_LOCK; drawLock(); }
   lastLoop = millis(); btnWas = (digitalRead(0) == LOW);
 }
 void loop() {
