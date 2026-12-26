@@ -10,6 +10,7 @@
 #include <vector>
 #include <SD.h>
 #include <Update.h>
+#include <TJpg_Decoder.h>
 
 // Russian font 8x16 (compressed)
 static const char RUF_B64[] =
@@ -88,11 +89,11 @@ static const uint16_t cBlue = rgb(10, 132, 255), cGreen = rgb(48, 209, 88), cRed
 // ---------------------------------------------------------------- ids
 enum Screen {
   S_BOOT, S_LOCK, S_PIN, S_PAT, S_HOME, S_CALC, S_CLOCK, S_SETT, S_WIFI, S_KB, S_PASSCODE,
-  S_STORE, S_PAINT, S_CUBE, S_MC, S_HELP, S_HRES, S_HTHEORY, S_FLAPPY, S_MAGISK, S_MGMOD, S_MGSU, S_MGCUST, S_FILES, S_DUMMY, S_DRAWER, S_TWRP, S_TWFW, S_RECOVERY
+  S_STORE, S_PAINT, S_CUBE, S_MC, S_HELP, S_HRES, S_HTHEORY, S_FLAPPY, S_MAGISK, S_MGMOD, S_MGSU, S_MGCUST, S_FILES, S_PKG, S_VIDEO, S_DUMMY, S_DRAWER, S_TWRP, S_TWFW, S_RECOVERY
 };
 Screen scr = S_BOOT;
 
-enum { A_CALC = 1, A_CLOCK, A_SETT, A_STORE, A_MC, A_CUBE, A_PAINT, A_HELP, A_FLAPPY, A_MAGISK, A_CAM, A_NOTES, A_WEATHER, A_MUSIC, A_FILES };
+enum { A_CALC = 1, A_CLOCK, A_SETT, A_STORE, A_MC, A_CUBE, A_PAINT, A_HELP, A_FLAPPY, A_MAGISK, A_CAM, A_NOTES, A_WEATHER, A_MUSIC, A_FILES, A_PKG, A_VIDEO };
 enum {
   B_BACK = 19,
   CK = 20,
@@ -110,7 +111,7 @@ enum {
   HQ_WIFI = 330, HQ_LOCK, HQ_SLEEP, HQ_LIGHT, HQ_SEARCH, DR_SEARCH, MG_MOD = 340
 };
 enum { MG_INS = 360, MG_GO = 370, SU_T = 375, CU_WP = 380, CU_CC = 384, LK_FP = 388, R_TWRP = 389,
-       FM_ITEM = 400, FM_UP = 410, FM_DN, TW_FW = 420, TW_PRO, TW_WIPE, TW_REBOOT, TF_ITEM = 430 };
+       FM_ITEM = 400, FM_UP = 410, FM_DN, TW_FW = 420, TW_PRO, TW_WIPE, TW_REBOOT, TF_ITEM = 430, PK_RUN = 440, PK_ITEM = 441, VD_ITEM = 450 };
 
 // ---------------------------------------------------------------- state
 struct Cal { int sw, u0, u1, v0, v2; } cal;
@@ -290,7 +291,7 @@ const char* appName(int a) {
   switch (a) { case A_CALC: return "Calculator"; case A_CLOCK: return "Stopwatch"; case A_SETT: return "Settings";
     case A_STORE: return "App Store"; case A_MC: return "Minecraft"; case A_CUBE: return "3D Cube";
     case A_PAINT: return "Paint"; case A_FLAPPY: return "Flappy"; case A_MAGISK: return pro ? "Magisk Pro" : "Magisk";
-    case A_CAM: return "Camera"; case A_NOTES: return "Notes"; case A_WEATHER: return "Weather"; case A_MUSIC: return "Music"; case A_FILES: return "Files";
+    case A_CAM: return "Camera"; case A_NOTES: return "Notes"; case A_WEATHER: return "Weather"; case A_MUSIC: return "Music"; case A_FILES: return "Files"; case A_PKG: return "Apps"; case A_VIDEO: return "Video";
     default: return "Helper"; }
 }
 uint16_t appCol(int a) {
@@ -298,7 +299,7 @@ uint16_t appCol(int a) {
     case A_STORE: return cBlue; case A_MC: return rgb(110, 180, 235); case A_CUBE: return cPurple;
     case A_PAINT: return rgb(245, 245, 247); case A_FLAPPY: return rgb(112, 197, 206); case A_MAGISK: return rgb(0, 137, 123);
     case A_CAM: return rgb(110, 110, 118); case A_NOTES: return rgb(255, 204, 0); case A_WEATHER: return rgb(50, 130, 230);
-    case A_MUSIC: return rgb(255, 59, 92); case A_FILES: return rgb(255, 160, 0); default: return cGreen; }
+    case A_MUSIC: return rgb(255, 59, 92); case A_FILES: return rgb(255, 160, 0); case A_PKG: return rgb(175, 82, 222); case A_VIDEO: return rgb(235, 60, 60); default: return cGreen; }
 }
 void drawIcon(int a, int x, int y) {
   uint16_t bg = (mods & 1) ? rgb(20, 20, 22) : appCol(a);
@@ -346,6 +347,13 @@ void drawIcon(int a, int x, int y) {
       tft.fillCircle(x + 33, y + 19, 4, cGreen); tft.fillCircle(x + 14, y + 30, 4, cBlue);
       tft.fillCircle(x + 31, y + 32, 5, bg);
       break;
+    case A_VIDEO:
+      tft.fillTriangle(x + 17, y + 11, x + 17, y + 37, x + 39, y + 24, 0xFFFF);
+      break;
+    case A_PKG:
+      tft.fillRoundRect(x + 9, y + 9, 13, 13, 3, 0xFFFF); tft.fillRoundRect(x + 26, y + 9, 13, 13, 3, 0xFFFF);
+      tft.fillRoundRect(x + 9, y + 26, 13, 13, 3, 0xFFFF); tft.fillCircle(x + 32, y + 32, 7, rgb(255, 204, 0));
+      break;
     case A_FILES:
       tft.fillRoundRect(x + 8, y + 17, 32, 22, 4, 0xFFFF); tft.fillRoundRect(x + 8, y + 12, 15, 8, 3, 0xFFFF);
       break;
@@ -390,9 +398,9 @@ bool appAvail(int a) {
 }
 bool inDock(int a) { for (int i = 0; i < 4; i++) if (dockApps[i] == a) return true; return false; }
 void buildHome() {
-  static const int base[15] = {A_CALC, A_CLOCK, A_FILES, A_SETT, A_STORE, A_MC, A_CUBE, A_PAINT, A_HELP, A_FLAPPY, A_MAGISK, A_CAM, A_NOTES, A_WEATHER, A_MUSIC};
+  static const int base[17] = {A_CALC, A_CLOCK, A_FILES, A_PKG, A_VIDEO, A_SETT, A_STORE, A_MC, A_CUBE, A_PAINT, A_HELP, A_FLAPPY, A_MAGISK, A_CAM, A_NOTES, A_WEATHER, A_MUSIC};
   nAll = 0; nHome = 0;
-  for (int i = 0; i < 15; i++) if (appAvail(base[i])) allApps[nAll++] = base[i];
+  for (int i = 0; i < 17; i++) if (appAvail(base[i])) allApps[nAll++] = base[i];
   for (int i = 0; i < nAll; i++) if (!inDock(allApps[i]) && nHome < 8) homeApps[nHome++] = allApps[i];
 }
 void iconPos(int idx, int& x, int& y) { x = 12 + 57 * (idx % 4); y = 108 + 66 * (idx / 4); }
@@ -934,6 +942,7 @@ const int WX = 32, WY = 16, WZ = 32;
 uint8_t world[WX][WY][WZ];
 float px = 16.5f, py = 12, pz = 16.5f, pvy = 0, mcYaw = 0, mcPit = -0.2f;
 bool onGround = false, mcDirty = true, mcInit = false; int mcSel = 0; uint32_t mcT = 0;
+bool mcOrbit = false; float orbA = 0, svX = 0, svY = 0, svZ = 0, svYaw = 0, svPit = 0;
 const uint8_t HB[6] = {1, 2, 3, 4, 5, 6};
 uint32_t hsh(int x, int y, int z) {
   uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u + (uint32_t)z * 2147483647u;
@@ -979,6 +988,16 @@ bool collide(float x, float y, float z) {
   for (int a = -1; a <= 1; a += 2) for (int b = -1; b <= 1; b += 2) for (int k = 0; k < 3; k++)
     if (solidAt((int)floorf(x + a * 0.3f), (int)floorf(y + 0.05f + k * 0.8f), (int)floorf(z + b * 0.3f))) return true;
   return false;
+}
+void mcSetOrbit(bool on) {
+  if (on && !mcOrbit) { svX = px; svY = py; svZ = pz; svYaw = mcYaw; svPit = mcPit; orbA = mcYaw + 3.14159f; }
+  if (!on && mcOrbit) { px = svX; py = svY; pz = svZ; mcYaw = svYaw; mcPit = svPit; pvy = 0; }
+  mcOrbit = on; mcDirty = true;
+}
+void mcOrbitStep(float dt) {
+  orbA += 0.55f * dt;
+  px = 16 + 14 * sinf(orbA); pz = 16 + 14 * cosf(orbA); py = 14.8f; pvy = 0;
+  mcYaw = orbA + 3.14159f; mcPit = -0.62f; mcDirty = true;
 }
 void mcMove(float fwd, float strafe, float dt) {
   float sp = 4.0f * dt, sy = sinf(mcYaw), cy = cosf(mcYaw);
@@ -1094,6 +1113,7 @@ void drawHotbar() {
 }
 void drawMC() {
   clearBtns(); tft.fillScreen(cBlack); statusBar();
+  drawBtn(94, 3, 52, 18, MC_L + 101, mcOrbit ? "Orbit ON" : "Orbit", mcOrbit ? cGreen : cDark3, 1, 0xFFFF, 6);
   drawBtn(3, 210, 54, 34, MC_L, "<", cDark3, 2, 0xFFFF, 8);
   drawBtn(63, 210, 54, 34, MC_F, "Fwd", cDark3, 2, 0xFFFF, 8);
   drawBtn(123, 210, 54, 34, MC_R, ">", cDark3, 2, 0xFFFF, 8);
@@ -1333,7 +1353,7 @@ bool sdOn = false;
 bool sdBegin() { tspi.end(); SPI.begin(18, 19, 23, 5); sdOn = SD.begin(5, SPI, 20000000); return sdOn; }
 void sdEnd() { SD.end(); SPI.end(); tspi.begin(25, 39, 32, 33); ts.begin(tspi); sdOn = false; }
 String fmName[24]; bool fmDir[24]; uint32_t fmSize[24]; int fmN = 0, fmScroll = 0, twSel = -1; String fmPath = "/"; bool fmOk = true;
-bool fmLoad(bool binOnly) {
+bool fmLoad(int mode) {
   fmN = 0; fmScroll = 0; fmOk = sdBegin();
   if (fmOk) {
     String p = fmPath; if (p.length() > 1) p.remove(p.length() - 1);
@@ -1343,7 +1363,7 @@ bool fmLoad(bool binOnly) {
       File f = root.openNextFile();
       while (f && fmN < 24) {
         String n = String(f.name()); bool d = f.isDirectory(); String l = n; l.toLowerCase();
-        if (n.length() && n[0] != '.' && (!binOnly || (!d && l.endsWith(".bin")))) { fmName[fmN] = n; fmDir[fmN] = d; fmSize[fmN] = f.size(); fmN++; }
+        if (n.length() && n[0] != '.' && (!mode || (!d && ((mode == 1 && l.endsWith(".bin")) || (mode == 2 && l.endsWith(".cys")) || (mode == 3 && l.endsWith(".avi")))))) { fmName[fmN] = n; fmDir[fmN] = d; fmSize[fmN] = f.size(); fmN++; }
         f.close(); f = root.openNextFile();
       }
       root.close();
@@ -1486,6 +1506,204 @@ void twInstall(const String& name) {
   else { txt(err.c_str(), 120, 214, 2, cRed); delay(2200); drawTwfw(); }
 }
 
+// ---------------------------------------------------------------- .cys scripts (own app format)
+static const char* DEMO_CYS = R"CYS(; Clicker: built-in demo of the .cys format
+clear 0 0 40
+textc 120 40 2 255 204 0 "Clicker"
+textc 120 76 1 200 200 200 "Привет! Нажимай на кнопку"
+set s 0
+loop:
+rect 40 110 160 100 255 149 0
+textc 120 160 2 255 255 255 "TAP"
+rect 80 230 80 40 0 0 40
+num 100 232 2 255 255 255 s
+tap
+if y > 300 goto fin
+if y < 110 goto loop
+if y > 210 goto loop
+add s 1
+goto loop
+fin:
+end
+)CYS";
+std::vector<String> sl; int sv[26];
+int sval(const String& t) { if (t.length() == 1 && t[0] >= 'a' && t[0] <= 'z') return sv[t[0] - 'a']; return (int)t.toInt(); }
+int* svar(const String& t) { static int dummy; if (t.length() == 1 && t[0] >= 'a' && t[0] <= 'z') return &sv[t[0] - 'a']; return &dummy; }
+void tokenize(const String& line, std::vector<String>& t) {
+  t.clear(); String cur = ""; bool q = false;
+  for (unsigned i = 0; i < line.length(); i++) {
+    char c = line[i];
+    if (c == '"') { q = !q; if (!q) { t.push_back(cur); cur = ""; } continue; }
+    if (!q && (c == ' ' || c == '\t')) { if (cur.length()) { t.push_back(cur); cur = ""; } }
+    else cur += c;
+  }
+  if (cur.length()) t.push_back(cur);
+}
+int labelLine(const String& name) {
+  for (unsigned i = 0; i < sl.size(); i++) { String l = sl[i]; l.trim(); if (l.length() > 1 && l.endsWith(":") && l.substring(0, l.length() - 1) == name) return (int)i; }
+  return -1;
+}
+bool touchXY(int& x, int& y) {
+  if (!ts.touched()) return false;
+  TS_Point p = ts.getPoint();
+  int u = cal.sw ? p.y : p.x, v = cal.sw ? p.x : p.y;
+  x = constrain(map(u, cal.u0, cal.u1, 20, 220), 0, 239); y = constrain(map(v, cal.v0, cal.v2, 20, 300), 0, 319);
+  return true;
+}
+uint32_t cysRnd = 12345;
+void runScript(const String& text) {
+  sl.clear(); { String cur = ""; for (unsigned i = 0; i < text.length(); i++) { char c = text[i]; if (c == '\n') { sl.push_back(cur); cur = ""; } else if (c != '\r') cur += c; } sl.push_back(cur); }
+  for (int i = 0; i < 26; i++) sv[i] = 0;
+  tft.fillScreen(cBlack);
+  std::vector<String> t; int pc = 0, steps = 0; bool quit = false; String err = "";
+  while (pc < (int)sl.size() && !quit) {
+    if ((++steps & 31) == 0) { if (digitalRead(0) == LOW) break; delay(1); }
+    String line = sl[pc++]; line.trim();
+    if (!line.length() || line[0] == ';' || (line.endsWith(":") && line.indexOf(' ') < 0)) continue;
+    tokenize(line, t); if (t.empty()) continue;
+    String c = t[0]; c.toLowerCase();
+    auto V = [&](unsigned i) -> int { return i < t.size() ? sval(t[i]) : 0; };
+    auto COL = [&](unsigned i) -> uint16_t { return rgb(V(i), V(i + 1), V(i + 2)); };
+    if (c == "end") break;
+    else if (c == "clear") tft.fillScreen(COL(1));
+    else if (c == "rect") tft.fillRect(V(1), V(2), V(3), V(4), COL(5));
+    else if (c == "box") tft.drawRect(V(1), V(2), V(3), V(4), COL(5));
+    else if (c == "circle") tft.fillCircle(V(1), V(2), V(3), COL(4));
+    else if (c == "ring") tft.drawCircle(V(1), V(2), V(3), COL(4));
+    else if (c == "line") tft.drawLine(V(1), V(2), V(3), V(4), COL(5));
+    else if (c == "text" && t.size() >= 8) ruDraw(t[7].c_str(), V(1), V(2), COL(4), V(3) < 1 ? 1 : V(3));
+    else if (c == "textc" && t.size() >= 8) ruCenter(t[7].c_str(), V(1), V(2), COL(4), V(3) < 1 ? 1 : V(3));
+    else if (c == "num" && t.size() >= 8) ruDraw(String(V(7)).c_str(), V(1), V(2), COL(4), V(3) < 1 ? 1 : V(3));
+    else if (c == "set" && t.size() >= 3) *svar(t[1]) = V(2);
+    else if (c == "add" && t.size() >= 3) *svar(t[1]) += V(2);
+    else if (c == "sub" && t.size() >= 3) *svar(t[1]) -= V(2);
+    else if (c == "mul" && t.size() >= 3) *svar(t[1]) *= V(2);
+    else if (c == "div" && t.size() >= 3) { if (V(2)) *svar(t[1]) /= V(2); }
+    else if (c == "mod" && t.size() >= 3) { if (V(2)) *svar(t[1]) %= V(2); }
+    else if (c == "rnd" && t.size() >= 3) { cysRnd = cysRnd * 1664525u + 1013904223u + millis(); int m = V(2); *svar(t[1]) = m > 0 ? (int)((cysRnd >> 8) % (uint32_t)m) : 0; }
+    else if (c == "wait") { int ms = V(1); for (int w = 0; w < ms && !quit; w += 20) { delay(20); if (digitalRead(0) == LOW) quit = true; } }
+    else if (c == "goto" && t.size() >= 2) { int L = labelLine(t[1]); if (L < 0) { err = "No label: " + t[1]; break; } pc = L + 1; }
+    else if (c == "if" && t.size() >= 6) {
+      int a = V(1), b = V(3); String o = t[2]; bool r = false;
+      if (o == "==") r = a == b; else if (o == "!=") r = a != b; else if (o == "<") r = a < b;
+      else if (o == ">") r = a > b; else if (o == "<=") r = a <= b; else if (o == ">=") r = a >= b;
+      if (r) { int L = labelLine(t[5]); if (L < 0) { err = "No label: " + t[5]; break; } pc = L + 1; }
+    }
+    else if (c == "poll") {
+      int x, y; sv['t' - 'a'] = 0;
+      if (touchXY(x, y)) { sv['x' - 'a'] = x; sv['y' - 'a'] = y; sv['t' - 'a'] = 1; if (y >= 304) quit = true; }
+    }
+    else if (c == "tap") {
+      int x = 0, y = 0;
+      while (ts.touched() && !quit) { if (digitalRead(0) == LOW) quit = true; delay(5); }
+      while (!quit) { if (digitalRead(0) == LOW) { quit = true; break; } if (ts.touched()) { delay(30); if (touchXY(x, y)) break; } delay(5); }
+      while (ts.touched()) delay(5);
+      if (!quit) { sv['x' - 'a'] = x; sv['y' - 'a'] = y; if (y >= 304) quit = true; }
+    }
+    else { err = "Unknown: " + c; break; }
+  }
+  if (err.length()) { tft.fillRect(0, 0, 240, 22, cRed); ruDraw(err.c_str(), 4, 3, 0xFFFF, 1); delay(2500); }
+  while (digitalRead(0) == LOW) delay(10);
+  delay(150);
+}
+void runFromSd(const String& name) {
+  String text = "";
+  if (sdBegin()) {
+    File f = SD.open((String("/apps/") + name).c_str());
+    if (f) { uint8_t b[256]; int n; while (text.length() < 8000 && (n = f.read(b, 256)) > 0) for (int i = 0; i < n; i++) text += (char)b[i]; f.close(); }
+  }
+  sdEnd();
+  if (!text.length()) { tft.fillScreen(cBlack); txt("Cannot read file", 120, 150, 2, cRed); delay(1500); return; }
+  runScript(text);
+}
+void drawPkg() {
+  screenTitle("Apps"); clearBtns(); backBtn();
+  drawBtn(8, 58, 224, 30, PK_RUN, "Run demo: Clicker", cBlue, 2, 0xFFFF, 10);
+  txt("SD card: /apps/*.cys", 120, 104, 2, cGray);
+  if (!fmOk) { txt("No SD card", 120, 170, 2, cGray); return; }
+  if (!fmN) txt("No .cys files in /apps", 120, 170, 2, cGray);
+  for (int i = 0; i < 5 && fmScroll + i < fmN; i++) {
+    int k = fmScroll + i, y = 120 + 32 * i;
+    tft.fillRoundRect(8, y, 224, 28, 8, cDark2);
+    String n = fmName[k]; if (n.length() > 20) n = n.substring(0, 19) + "~";
+    txt(n.c_str(), 16, y + 14, 2, 0xFFFF, ML_DATUM);
+    addBtn(8, y, 224, 28, PK_ITEM + i, NULL, 0, 2, 0, 8, 1);
+  }
+  drawBtn(150, 286, 38, 22, FM_UP, "^", cDark3, 2, 0xFFFF, 6);
+  drawBtn(194, 286, 38, 22, FM_DN, "v", cDark3, 2, 0xFFFF, 6);
+}
+
+// ---------------------------------------------------------------- video player (MJPEG .avi from SD)
+bool tjOut(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t* bmp) {
+  if (y >= tft.height()) return false;
+  tft.pushImage(x, y, w, h, bmp); return true;
+}
+uint32_t rd32(File& f) { uint8_t b[4]; if (f.read(b, 4) != 4) return 0xFFFFFFFFu; return b[0] | (b[1] << 8) | (b[2] << 16) | ((uint32_t)b[3] << 24); }
+int playAvi(const String& name) {
+  int frames = 0; String err = "";
+  if (!sdBegin()) err = "No SD card";
+  File f; uint8_t* buf = NULL;
+  if (!err.length()) { f = SD.open((String("/video/") + name).c_str()); if (!f) err = "Cannot open file"; }
+  if (!err.length()) { buf = (uint8_t*)malloc(40960); if (!buf) err = "Not enough memory"; }
+  uint8_t hdr[12];
+  if (!err.length() && (f.read(hdr, 12) != 12 || memcmp(hdr, "RIFF", 4) != 0 || memcmp(hdr + 8, "AVI ", 4) != 0)) err = "Not an AVI file";
+  if (!err.length()) {
+    tft.setRotation(1); tft.fillScreen(cBlack);
+    TJpgDec.setJpgScale(1); TJpgDec.setSwapBytes(true); TJpgDec.setCallback(tjOut);
+    uint32_t usPer = 66666, next = millis(); bool quit = false;
+    while (!quit && f.available()) {
+      char id[4]; if (f.read((uint8_t*)id, 4) != 4) break;
+      uint32_t sz = rd32(f); if (sz == 0xFFFFFFFFu) break;
+      if (!memcmp(id, "LIST", 4)) {
+        char lt[4]; if (f.read((uint8_t*)lt, 4) != 4) break;
+        if (!memcmp(lt, "movi", 4)) continue;
+        uint32_t end = (uint32_t)f.position() + sz - 4;
+        if (!memcmp(lt, "hdrl", 4)) {
+          char a[4]; if (f.read((uint8_t*)a, 4) == 4) { rd32(f); if (!memcmp(a, "avih", 4)) { uint32_t us = rd32(f); if (us > 5000 && us < 500000) usPer = us; } }
+        }
+        f.seek(end); continue;
+      }
+      if (!memcmp(id, "idx1", 4)) break;
+      uint32_t pad = sz + (sz & 1);
+      if (id[2] == 'd' && id[3] == 'c' && sz > 0 && sz <= 40960) {
+        if (f.read(buf, sz) != (int)sz) break;
+        if (sz & 1) f.seek((uint32_t)f.position() + 1);
+        while (millis() < next && !quit) { if (digitalRead(0) == LOW) quit = true; delay(1); }
+        if (millis() > next + 250) next = millis();
+        TJpgDec.drawJpg(0, 0, buf, sz); frames++;
+        next += usPer / 1000;
+      } else f.seek((uint32_t)f.position() + pad);
+      if (digitalRead(0) == LOW) quit = true;
+    }
+    tft.setRotation(0);
+  }
+  if (buf) free(buf);
+  if (f) f.close();
+  sdEnd();
+  while (digitalRead(0) == LOW) delay(10);
+  tft.fillScreen(cBlack);
+  if (err.length()) { txt(err.c_str(), 120, 150, 2, cRed); delay(1800); }
+  return frames;
+}
+void drawVideoList() {
+  screenTitle("Video"); clearBtns(); backBtn();
+  txt("SD: /video/*.avi (MJPEG 320x240)", 120, 62, 1, cGray);
+  txt("BOOT button stops playback", 120, 76, 1, cGray);
+  if (!fmOk) { txt("No SD card", 120, 170, 2, cGray); return; }
+  if (!fmN) txt("No .avi files in /video", 120, 170, 2, cGray);
+  for (int i = 0; i < 5 && fmScroll + i < fmN; i++) {
+    int k = fmScroll + i, y = 92 + 38 * i;
+    tft.fillRoundRect(8, y, 224, 34, 8, cDark2);
+    tft.fillTriangle(18, y + 9, 18, y + 25, 31, y + 17, cRed);
+    String n = fmName[k]; if (n.length() > 16) n = n.substring(0, 15) + "~";
+    txt(n.c_str(), 40, y + 17, 2, 0xFFFF, ML_DATUM);
+    txt(fmtSize(fmSize[k]).c_str(), 226, y + 17, 1, cGray, MR_DATUM);
+    addBtn(8, y, 224, 34, VD_ITEM + i, NULL, 0, 2, 0, 8, 1);
+  }
+  drawBtn(150, 286, 38, 22, FM_UP, "^", cDark3, 2, 0xFFFF, 6);
+  drawBtn(194, 286, 38, 22, FM_DN, "v", cDark3, 2, 0xFFFF, 6);
+}
+
 // ---------------------------------------------------------------- app drawer
 int drList[20], nDr = 0;
 void buildDrawerList() {
@@ -1601,6 +1819,8 @@ void drawScreen() {
     case S_MGSU: drawMgSu(); break;
     case S_MGCUST: drawMgCust(); break;
     case S_FILES: drawFiles(); break;
+    case S_PKG: drawPkg(); break;
+    case S_VIDEO: drawVideoList(); break;
     case S_TWRP: drawTwrp(); break;
     case S_TWFW: drawTwfw(); break;
     case S_DUMMY: drawDummy(); break;
@@ -1627,7 +1847,9 @@ void launch(int app, int cx, int cy) {
     case A_PAINT: scr = S_PAINT; break;
     case A_HELP: scr = S_HELP; break;
     case A_MAGISK: scr = S_MAGISK; break;
-    case A_FILES: scr = S_FILES; fmPath = "/"; fmLoad(false); break;
+    case A_FILES: scr = S_FILES; fmPath = "/"; fmLoad(0); break;
+    case A_PKG: scr = S_PKG; fmPath = "/apps/"; fmLoad(2); break;
+    case A_VIDEO: scr = S_VIDEO; fmPath = "/video/"; fmLoad(3); break;
     case A_FLAPPY:
       spr.setColorDepth(8); spr8 = spr.createSprite(240, 270) != NULL; fbReset(); scr = S_FLAPPY; break;
     case A_CAM: case A_NOTES: case A_WEATHER: case A_MUSIC: dummyApp = app; scr = S_DUMMY; break;
@@ -1636,6 +1858,7 @@ void launch(int app, int cx, int cy) {
     case A_MC:
       spr.setColorDepth(8); spr8 = spr.createSprite(240, 180) != NULL;
       if (!mcInit) { mcGen(); mcInit = true; }
+      if (mcOrbit) mcSetOrbit(false);
       scr = S_MC; break;
   }
   drawScreen();
@@ -1773,7 +1996,7 @@ void onBtn(int id) {
   if (shade) { shadeAct(id); return; }
   if (id == B_BACK) { goBack(); return; }
   if (scr == S_HOME) {
-    if (id >= A_CALC && id <= A_FILES) { int cx, cy; iconCenter(id, cx, cy); launch(id, cx, cy); }
+    if (id >= A_CALC && id <= A_VIDEO) { int cx, cy; iconCenter(id, cx, cy); launch(id, cx, cy); }
     else if (id == HQ_WIFI) { toggleWifi(); drawHome(); }
     else if (id == HQ_LOCK) { curApp = 0; scr = S_LOCK; drawLock(); }
     else if (id == HQ_SLEEP) goSleep();
@@ -1866,7 +2089,8 @@ void onBtn(int id) {
       break;
     case S_CUBE: break;
     case S_MC:
-      if (id == MC_PL) { mcPlace(); }
+      if (id == MC_L + 101) { mcSetOrbit(!mcOrbit); drawMC(); }
+      else if (id == MC_PL) { mcPlace(); }
       else if (id == MC_L + 100) { mcBreak(); }
       else if (id == MC_X) goHome();
       else if (id >= MC_SLOT && id < MC_SLOT + 6) { mcSel = id - MC_SLOT; drawHotbar(); }
@@ -1883,7 +2107,7 @@ void onBtn(int id) {
       break;
     case S_DRAWER:
       if (id == DR_SEARCH) { kbOpen(5); kbBuf = drFilter; drawKbField(); }
-      else if (id >= A_CALC && id <= A_FILES) {
+      else if (id >= A_CALC && id <= A_VIDEO) {
         int cx = 120, cy = 160;
         for (int i = 0; i < nb; i++) if (btns[i].id == id) { cx = btns[i].x + 27; cy = btns[i].y + 27; break; }
         launch(id, cx, cy);
@@ -1922,6 +2146,17 @@ void onBtn(int id) {
       }
       else if (id == TW_WIPE) { mods = 0; minst = 0; prefs.putUChar("mod", 0); prefs.putUChar("minst", 0); drawTwrp(); }
       else if (id == TW_REBOOT) ESP.restart();
+      break;
+    case S_VIDEO:
+      if (id >= VD_ITEM && id < VD_ITEM + 5) { int k = fmScroll + id - VD_ITEM; if (k < fmN && !fmDir[k]) { playAvi(fmName[k]); fmLoad(3); drawVideoList(); } }
+      else if (id == FM_UP) { if (fmScroll > 0) { fmScroll -= 3; if (fmScroll < 0) fmScroll = 0; drawVideoList(); } }
+      else if (id == FM_DN) { if (fmScroll + 5 < fmN) { fmScroll += 3; drawVideoList(); } }
+      break;
+    case S_PKG:
+      if (id == PK_RUN) { runScript(String(DEMO_CYS)); drawPkg(); }
+      else if (id >= PK_ITEM && id < PK_ITEM + 5) { int k = fmScroll + id - PK_ITEM; if (k < fmN && !fmDir[k]) { runFromSd(fmName[k]); fmLoad(2); drawPkg(); } }
+      else if (id == FM_UP) { if (fmScroll > 0) { fmScroll -= 3; if (fmScroll < 0) fmScroll = 0; drawPkg(); } }
+      else if (id == FM_DN) { if (fmScroll + 5 < fmN) { fmScroll += 3; drawPkg(); } }
       break;
     case S_TWFW:
       if (id >= TF_ITEM && id < TF_ITEM + 6) {
@@ -1983,6 +2218,7 @@ void onDown(int x, int y) {
   if (shade) return;
   dragView = (scr == S_MC && y >= 26 && y < 206);
   if (scr == S_FLAPPY && y >= 24 && y < 296) fbFlap();
+  if (scr == S_MC && mcOrbit && heldId != MC_L + 101 && heldId != MC_X && heldId != MC_PL && heldId != MC_L + 100 && !(heldId >= MC_SLOT && heldId < MC_SLOT + 6)) mcSetOrbit(false);
   if (scr == S_PAT) { patN = 0; patMsg = ""; drawPatMsg(); drawPatDots(0xFFFF); patAdd(x, y); }
   if (scr == S_PAINT && x >= 6 && x < 234 && y >= 58 && y < 264) { paintSeg(x, y, x, y); pLx = x; pLy = y; } else pLx = -1;
   if (scr == S_MC && heldId == MC_J && onGround) { pvy = 8.0f; onGround = false; }
@@ -2064,7 +2300,7 @@ void tick() {
       if (heldId == MC_F) mcMove(1, 0, dt); else if (heldId == MC_B) mcMove(-1, 0, dt);
       else if (heldId == MC_L) mcMove(0, -1, dt); else if (heldId == MC_R) mcMove(0, 1, dt);
     }
-    mcPhysics(dt);
+    if (mcOrbit) mcOrbitStep(dt); else mcPhysics(dt);
     if (mcDirty && now - mcT > 40) { mcT = now; mcDirty = false; mcRender(); }
   }
 }
